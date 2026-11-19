@@ -3,8 +3,12 @@
 SvelteKit(Svelte 5) + Tailwind 정적 사이트(GitHub Pages). 클라이언트 전용, 백엔드 없음.
 - `/converter`: 칼데아 전투 공유 URL → FGA 명령어 변환
 - `/checklist`: 서번트 체크리스트 (5성 보유/보구레벨/성배/관위 표시, 데스티니, PNG 저장)
-- `src/lib/svtList.js`: 서버별(KR/JP/NA/luckyBag) 5성 collectionNo 목록, `svtClassMap`(ID→클래스 폴더), `destinyMaxId`. `updateSvt.js`가 Atlas Academy API로 갱신
-- 서번트 얼굴 이미지: 5성 `static/images/svt5/<클래스폴더>/<collectionNo>.png`, 4성 `static/images/svt4/...`(비스트/언비스트 폴더 없음, 아직 화면에서 안 씀). 4성은 `node updateSvt.js 4star`로 JP 기준 이미지만 받음(svtList.js 미변경, 있는 파일은 건너뜀, 서번트별 에러는 `update_svt4_errors.txt`). 인자 없이 실행하면 5성 갱신 후 4성도 받음
+- 서번트 목록(`src/lib`)
+  - `svtList5.js`: `svt5Ids` 서버별(KR/JP/NA) 5성 collectionNo 목록. `updateSvt.js`가 Atlas Academy API로 새 번호를 정규식으로 끼워 넣음
+  - `eventList.js`: 직접 관리하는 `dlTicketIds`(1억DL), `luckyBagIds`(확정가챠), `destinyMaxId`. 5성 전용, 자동 갱신 안 됨
+  - `svtList.js`: 위 두 파일을 모아 `serverServantIds`(KR/JP/NA + 목록 옵션 값 `svt5`=1억DL, `luckyBag`), `svtClassMap`(ID→클래스 폴더, JP 5성 기준), `destinyMaxId`를 내보냄. 체크리스트는 이 파일만 import
+  - `svtList4.js`: `svt4Ids` 서버별(KR/JP/NA) 4성 목록, 클래스 폴더 01~13(비스트/언비스트 없음). 5성과 같은 끼워 넣기 방식(`appendIdToFile(목록파일, …)` 공용). svtList.js가 내보내기만 하고 아직 `svtClassMap`·화면·불러오기에는 안 합침(합치면 불러오기에 4성이 저장되기 시작하고, 확인창 아이콘 경로가 svt5 고정이라 같이 바꿔야 함)
+- 서번트 얼굴 이미지: 5성 `static/images/svt5/<클래스폴더>/<collectionNo>.png`, 4성 `static/images/svt4/...`(비스트/언비스트 폴더 없음, 아직 화면에서 안 씀). `updateSvt.js`는 서버마다 `basic_servant.json`을 한 번 받아 5성·4성을 한 루프에서 같은 규칙으로 처리(`RARITY_TARGETS`가 등급별 목록 파일·이미지 폴더 지정): 목록에 없는 번호는 클래스 배열에 끼워 넣고, JP는 이미지 파일이 없으면 받음(실패분 재시도). 이미지 폴더는 목록에 있는 클래스 → 매핑 클래스 → `00_updateSvt` 순(특수 클래스 `beastEresh`(417)·`unBeastOlgaMarie`(444) 등은 직접 분류해 둔 목록 위치를 따름). 새 서번트인데 클래스 배열이 없으면 에러. 에러는 서번트별로 모아 `update_errors.txt`
 
 ## 체크리스트 데이터 규격 (기존 사용자 저장 데이터를 항상 읽을 수 있어야 함 — 저장 값이 사라지면 안 됨)
 - localStorage 키

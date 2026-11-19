@@ -29,3 +29,5 @@ vite.config.*.timestamp-*
 # 5. 테스트 및 커버리지
 /tests/test-results/
 /coverage/
+
+test-data.json
