@@ -60,3 +60,8 @@ svtList.js 업데이트 완료: 02_archer 배열에 427 추가총 1건 업데이
 NEW SVT - id:2501700, no: 487, name: ダイナマイト利休, class: foreigner
 svtList.js 업데이트 완료: 11_foreigner 배열에 487 추가
 서번트 이미지 저장: 11_foreigner/487.png총 1건 업데이트 완료.
+2026.12.02-06:48 - [KR]
+NEW SVT - id:901900, no: 438, name: 메타트론・잔느, class: ruler
+svtList.js 업데이트 완료: 08_ruler 배열에 438 추가
+NEW SVT - id:705100, no: 440, name: 릴리스, class: berserker
+svtList.js 업데이트 완료: 07_berserker 배열에 440 추가총 2건 업데이트 완료.
