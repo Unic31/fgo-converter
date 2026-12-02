@@ -17,7 +17,7 @@
 			const m = part.match(/^\{(\w+)\}$/);
 			return m ? { key: m[1] } : { text: part };
 		});
-	import { serverServantIds, svtClassMap, svtRarityMap, destinyMaxId } from '$lib/svtList.js';
+	import { serverServantIds, svt4Ids, svtClassMap, svtRarityMap, destinyMaxId } from '$lib/svtList.js';
 	const svtImageSrc = (id) => `${base}/images/svt${svtRarityMap[id]}/${svtClassMap[id]}/${id}.png`;
 	import { getGrail, getGrailCounts, grailTier } from '$lib/grail.js';
 	import { SvelteMap } from 'svelte/reactivity';
@@ -64,7 +64,24 @@
 	let showGuide1 = $state(false);
 	let showGuide2 = $state(false);
 	let currentServer = $state('KR');
-	let currentData = $derived(serverServantIds[currentServer]);
+	// 등급 옵션: '5' | '4' | 'all'. 서버 목록(KR/JP/NA)에만 적용하고, 1억DL 확정가챠는 5성 전용
+	let rarityMode = $state('5');
+	let hasRarityOption = $derived(Boolean(svt4Ids[currentServer]));
+	// 지금 화면에 5성 / 4성이 나오는지. 5성 전용 옵션(1억DL 테두리, 데스티니)은 5성이 나올 때만 보인다
+	let isFiveStarShown = $derived(!hasRarityOption || rarityMode !== '4');
+	let isFourStarShown = $derived(hasRarityOption && rarityMode !== '5');
+	// 데스티니 칸 저장 버튼: 옵션이 켜져 있어도 4성만 볼 때는 숨긴다(켜짐 설정값은 그대로 유지)
+	let isDestinyShown = $derived(isDestiny && isFiveStarShown);
+	// 화면에 그릴 줄 목록 [{ key, group, rarity, ids }]: 클래스 순서대로, 클래스마다 5성 줄 → 4성 줄
+	let listRows = $derived.by(() => {
+		const lists5 = isFiveStarShown ? serverServantIds[currentServer] : {};
+		const lists4 = isFourStarShown ? svt4Ids[currentServer] : {};
+		const groups = [...new Set([...Object.keys(lists5), ...Object.keys(lists4)])];
+		return groups.flatMap((group) => [
+			{ key: `${group}-5`, group, rarity: 5, ids: lists5[group] ?? [] },
+			{ key: `${group}-4`, group, rarity: 4, ids: lists4[group] ?? [] }
+		]);
+	});
 	let fileInput; // json file input
 	const defaultAccounts = {
 		accountA: { name: 'A', svt_data: {} },
@@ -76,22 +93,17 @@
 	let currentId = $state('accountA');
 	let svtStates = new SvelteMap();
 	let filterMode = $state('all');
-	let filteredData = $derived.by(() => {
-		if (filterMode === 'all') return currentData;
-		const result = {};
-		for (const [classFolder, ids] of Object.entries(currentData)) {
-			const filteredIds = ids.filter((id) => {
-				const state = svtStates.get(id);
-				const isOwned = state && state.npLv >= 1;
-				if (filterMode === 'owned') return isOwned;
-				if (filterMode === 'unowned') return !isOwned;
-				return true;
-			});
-			if (filteredIds.length > 0) {
-				result[classFolder] = filteredIds;
-			}
-		}
-		return result;
+	// 출력 옵션(보유/미보유)을 적용한 줄 목록. 빈 줄은 그릴 때 건너뛴다
+	let filteredRows = $derived.by(() => {
+		const isShownByFilter = (id) => {
+			if (filterMode === 'all') return true;
+			const isOwned = svtStates.get(id)?.npLv >= 1;
+			return filterMode === 'owned' ? isOwned : !isOwned;
+		};
+		const rows = listRows.map((row) => ({ ...row, ids: row.ids.filter(isShownByFilter) }));
+		// 클래스 아이콘은 클래스마다 하나: 같은 클래스의 5성 줄이 보이면 4성 줄은 아이콘 자리를 비운다
+		const groupsWithFiveStarRow = new Set(rows.filter((row) => row.rarity === 5 && row.ids.length > 0).map((row) => row.group));
+		return rows.map((row) => ({ ...row, hasClassIcon: row.rarity === 5 || !groupsWithFiveStarRow.has(row.group) }));
 	});
 	const grandBorderColor = '#0087f5';
 	let iconSize = $state('m');
@@ -107,8 +119,8 @@
 		let np5PlusCount = 0;
 
 		const uniqueIds = new Set();
-		for (const ids of Object.values(currentData)) {
-			for (const id of ids) {
+		for (const row of listRows) {
+			for (const id of row.ids) {
 				uniqueIds.add(id);
 			}
 		}
@@ -179,9 +191,8 @@
 		isLoading = true;
 
 		// 캡처에 필요한 픽셀 너비 계산
-		const classArrays = Object.values(filteredData);
-		const maxServantsCount =
-			classArrays.length > 0 ? Math.max(...classArrays.map((ids) => ids.length)) : 0;
+		const rowSlotCounts = filteredRows.map((row) => row.ids.length);
+		const maxServantsCount = rowSlotCounts.length > 0 ? Math.max(...rowSlotCounts) : 0;
 
 		let iconPx = 56;
 		if (iconSize === 's') iconPx = 44;
@@ -518,6 +529,7 @@
 		if (browser && isSettingsLoaded) {
 			const settingsToSave = {
 				currentServer,
+				rarityMode,
 				filterMode,
 				iconSize,
 				leftClickMode,
@@ -562,6 +574,7 @@
 			const savedServer =
 				parsedSettings.currentServer === 'svt5' ? 'dlTicket' : parsedSettings.currentServer;
 			if (serverServantIds[savedServer]) currentServer = savedServer;
+			if (['5', '4', 'all'].includes(parsedSettings.rarityMode)) rarityMode = parsedSettings.rarityMode;
 			if (parsedSettings.filterMode) filterMode = parsedSettings.filterMode;
 			if (parsedSettings.iconSize) iconSize = parsedSettings.iconSize;
 			if (parsedSettings.leftClickMode) leftClickMode = parsedSettings.leftClickMode;
@@ -669,6 +682,20 @@
 			</select>
 		</label>
 		<label class="option-label">
+			<span class="option-title"> {t.listOption10} </span>
+			<!-- 1억DL·확정가챠는 5성 전용이라 ★5로 고정해서 보여준다 -->
+			<select
+				value={hasRarityOption ? rarityMode : '5'}
+				onchange={(e) => (rarityMode = e.currentTarget.value)}
+				disabled={!hasRarityOption}
+				class="option-select disabled:cursor-not-allowed disabled:opacity-50"
+			>
+				<option value="5">★5</option>
+				<option value="4">★4</option>
+				<option value="all">{t.listOption3a}</option>
+			</select>
+		</label>
+		<label class="option-label">
 			<span class="option-title"> {t.listOption3} </span>
 			<select bind:value={filterMode} class="option-select">
 				<option value="all">{t.listOption3a}</option>
@@ -707,18 +734,20 @@
 				<option value={true}>{t.listOption7b}</option>
 			</select>
 		</label>
-		<label class="option-label">
-			<span class="option-title"> {t.listOption8} </span>
-			<span class="option-select flex items-center justify-center">
-				<input type="checkbox" bind:checked={isDlTicketBorder} class="h-5 w-5 cursor-pointer" />
-			</span>
-		</label>
-		<label class="option-label">
-			<span class="option-title"> {t.listOption9} </span>
-			<span class="option-select flex items-center justify-center">
-				<input type="checkbox" bind:checked={isDestiny} class="h-5 w-5 cursor-pointer" />
-			</span>
-		</label>
+		{#if isFiveStarShown}
+			<label class="option-label">
+				<span class="option-title"> {t.listOption8} </span>
+				<span class="option-select flex items-center justify-center">
+					<input type="checkbox" bind:checked={isDlTicketBorder} class="h-5 w-5 cursor-pointer" />
+				</span>
+			</label>
+			<label class="option-label">
+				<span class="option-title"> {t.listOption9} </span>
+				<span class="option-select flex items-center justify-center">
+					<input type="checkbox" bind:checked={isDestiny} class="h-5 w-5 cursor-pointer" />
+				</span>
+			</label>
+		{/if}
 	</div>
 	<!-- 1줄: 불러오기/초기화, 2줄: 저장 버튼들(데스티니 켜면 3개가 한 줄에 균등 배치) -->
 	<div class="flex flex-col gap-2 break-keep">
@@ -739,7 +768,7 @@
 					{t.btnSaveDouble}
 				</button>
 			{/if}
-			{#if isDestiny}
+			{#if isDestinyShown}
 				<button class="option-btn color-blue flex-1" onclick={saveDestinyImage}>
 					{t.btnSaveDestiny}
 				</button>
@@ -765,15 +794,20 @@
 				: 'grid grid-cols-1 gap-4 md:grid-cols-2'
 			: 'flex flex-col gap-4'}"
 	>
-		{#each Object.entries(filteredData) as [groupName, ids] (groupName)}
-			{#if ids.length > 0}
+		{#each filteredRows as row (row.key)}
+			{#if row.ids.length > 0}
 				<div class="flex flex-wrap gap-2">
-					<img
-						src="{base}/images/class/{getClassImageName(currentServer, groupName)}.png"
-						alt={groupName}
-						class="{iconClass} object-contain transition-all duration-300"
-					/>
-					{#each ids as id (id)}
+					{#if row.hasClassIcon}
+						<img
+							src="{base}/images/class/{getClassImageName(currentServer, row.group)}.png"
+							alt={row.group}
+							class="{iconClass} object-contain transition-all duration-300"
+						/>
+					{:else}
+						<!-- 같은 클래스 5성 줄 아래의 4성 줄: 클래스 아이콘 자리는 비워 둔다 -->
+						<div class="{iconClass} shrink-0"></div>
+					{/if}
+					{#each row.ids as id (id)}
 						{@const classFolder = svtClassMap[id]}
 						{#if classFolder}
 							<div
@@ -859,7 +893,7 @@
 			{/if}
 		{/each}
 	</div>
-	{#if isDestiny}
+	{#if isDestinyShown}
 		<div
 			bind:this={destinyCaptureArea}
 			class="flex flex-col gap-3 {destinyExportWidth > 0 ? 'm-0! rounded-xl p-4' : 'mt-8'}"

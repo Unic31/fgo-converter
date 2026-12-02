@@ -2,19 +2,20 @@
 
 SvelteKit(Svelte 5) + Tailwind 정적 사이트(GitHub Pages). 클라이언트 전용, 백엔드 없음.
 - `/converter`: 칼데아 전투 공유 URL → FGA 명령어 변환
-- `/checklist`: 서번트 체크리스트 (5성 보유/보구레벨/성배/관위 표시, 데스티니, PNG 저장)
+- `/checklist`: 서번트 체크리스트 (5성·4성 보유/보구레벨/성배/관위 표시, 데스티니, PNG 저장)
 - 서번트 목록(`src/lib`)
   - `svtList5.js`: `svt5Ids` 서버별(KR/JP/NA) 5성 collectionNo 목록. `updateSvt.js`가 Atlas Academy API로 새 번호를 정규식으로 끼워 넣음
   - `eventList.js`: 직접 관리하는 `dlTicketIds`(1억DL), `luckyBagIds`(확정가챠), `destinyMaxId`. 5성 전용, 자동 갱신 안 됨
   - `svtList.js`: 목록 파일들을 모아 `serverServantIds`(목록 옵션 값별: KR/JP/NA=5성, `dlTicket`=1억DL, `luckyBag`), `svtClassMap`(ID→클래스 폴더)·`svtRarityMap`(ID→4|5, 둘 다 JP 4·5성 기준), `svt4Ids`, `destinyMaxId`를 내보냄. 체크리스트는 이 파일만 import
-  - `svtList4.js`: `svt4Ids` 서버별(KR/JP/NA) 4성 목록, 클래스 폴더 01~13(비스트/언비스트 없음). 5성과 같은 끼워 넣기 방식. `svtClassMap`에 들어가 있어 JSON 불러오기는 4성도 저장하지만, 화면 목록(`serverServantIds`)에는 아직 안 나옴
+  - `svtList4.js`: `svt4Ids` 서버별(KR/JP/NA) 4성 목록, 클래스 폴더 01~13(비스트/언비스트 없음). 5성과 같은 끼워 넣기 방식. `svtClassMap`에 들어가 있어 JSON 불러오기도 4성을 저장
+  - 체크리스트 '등급' 옵션(`rarityMode`: `'5'`/`'4'`/`'all'`, 기본 5): 서버 목록(KR/JP/NA)일 때만 적용, 1억DL·확정가챠는 ★5로 고정(선택 비활성). 화면 줄은 `listRows`(`{ key, group, rarity, ids }` 배열)로 만들고, 클래스 순서대로 클래스마다 5성 줄 → 4성 줄. 클래스 아이콘은 클래스마다 하나(`filteredRows`의 `hasClassIcon`): 같은 클래스의 5성 줄이 보이면 4성 줄은 아이콘 자리를 빈 칸으로 두고 다음 칸부터 출력(필터로 5성 줄이 없어지면 4성 줄에 아이콘). 등급 표시 글자는 없음. 출력 필터는 `filteredRows`, 통계·이미지 저장 폭도 이 줄 목록 기준. 5성 전용 옵션(1억DL 테두리, 데스티니)과 데스티니 칸·저장 버튼은 5성이 보일 때(`isFiveStarShown`, 즉 ★5·전체·이벤트 목록)만 보이고, ★4일 때는 숨기되 켜짐 설정값은 유지
   - 체크리스트 이미지 경로는 `svtImageSrc(id)` 하나로 만듦(`images/svt{등급}/{클래스}/{번호}.png`)
 - 서번트 얼굴 이미지: 5성 `static/images/svt5/<클래스폴더>/<collectionNo>.png`, 4성 `static/images/svt4/...`(비스트/언비스트 폴더 없음, 아직 화면에서 안 씀). `updateSvt.js`는 서버마다 `basic_servant.json`을 한 번 받아 5성·4성을 한 루프에서 같은 규칙으로 처리(`RARITY_TARGETS`가 등급별 목록 파일·이미지 폴더 지정): 목록에 없는 번호는 클래스 배열에 끼워 넣고, JP는 이미지 파일이 없으면 받음(실패분 재시도). 이미지 폴더는 목록에 있는 클래스 → 매핑 클래스 → `00_updateSvt` 순(특수 클래스 `beastEresh`(417)·`unBeastOlgaMarie`(444) 등은 직접 분류해 둔 목록 위치를 따름). 새 서번트인데 클래스 배열이 없으면 에러. 에러는 서번트별로 모아 `update_errors.txt`
 
 ## 체크리스트 데이터 규격 (기존 사용자 저장 데이터를 항상 읽을 수 있어야 함 — 저장 값이 사라지면 안 됨)
 - localStorage 키
   - `multi_accounts` = `{ accountA..D: { name, svt_data } }`, `current_id`
-  - `svt_checklist_settings`: 화면 옵션(`currentServer` 목록, 출력, 크기, 클릭 모드, 보구 상한, `isDlTicketBorder` 1억DL 테두리, `isDestiny`). 예전 이름 `currentServer: 'svt5'`(1억DL)·`isSvt5Border`는 불러올 때 새 이름으로 읽고, 모르는 목록 값이면 KR 유지
+  - `svt_checklist_settings`: 화면 옵션(`currentServer` 목록, `rarityMode` 등급, 출력, 크기, 클릭 모드, 보구 상한, `isDlTicketBorder` 1억DL 테두리, `isDestiny`). 예전 이름 `currentServer: 'svt5'`(1억DL)·`isSvt5Border`는 불러올 때 새 이름으로 읽고, 모르는 목록 값이면 KR 유지
   - `svt_destiny` = `{ [accountId]: { [classFolder]: collectionNo } }` (데스티니 선택, 체크리스트 데이터와 별개라 초기화/불러오기에 영향 없음)
   - `multi_accounts_backup_before_import`: JSON 불러오기 직전 `multi_accounts` 전체 백업(최근 1회)
 - `svt_data[collectionNo] = { npLv, grail?, isGrand?, bond? }`. 미보유 서번트는 항목 없음(또는 npLv 0). 보유 판정은 `npLv >= 1`
