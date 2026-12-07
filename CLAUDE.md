@@ -3,16 +3,6 @@
 SvelteKit(Svelte 5) + Tailwind 정적 사이트(GitHub Pages). 클라이언트 전용, 백엔드 없음.
 - `/converter`: 칼데아 전투 공유 URL → FGA 명령어 변환
 - `/checklist`: 서번트 체크리스트 (5성, 4성 보유/보구레벨/성배/관위 표시, 데스티니, PNG 저장)
-- 서번트 목록(`src/lib`)
-  - `svtList5.js`: `svt5Ids` 서버별(KR/JP/NA) 5성 collectionNo 목록
-  - `svtList4.js`: `svt4Ids` 서버별(KR/JP/NA) 4성 목록. 클래스 폴더 01~13(비스트/언비스트 없음)
-  - `eventList.js`: 직접 관리하는 `dlTicketIds`(1억DL), `luckyBagIds`(확정가챠), `destinyMaxId`. 5성 전용, 자동 갱신 안 됨
-  - `svtList.js`: 위 파일들을 모아 `serverServantIds`(목록 옵션 값별: KR/JP/NA=5성, `dlTicket`=1억DL, `luckyBag`), `svt4Ids`, `svtClassMap`(ID→클래스 폴더), `svtRarityMap`(ID→4|5, 둘 다 JP 기준), `destinyMaxId`를 내보냄. 체크리스트는 이 파일만 import
-- 서번트 얼굴 이미지: 5성 `static/images/svt5/<클래스폴더>/<collectionNo>.png`, 4성 `static/images/svt4/...`
-- `updateSvt.js`(GitHub Actions가 하루 3번 실행): 서버마다 Atlas Academy `basic_servant.json`을 한 번 받아 5성, 4성을 한 루프에서 같은 규칙으로 처리(`RARITY_TARGETS`가 등급별 목록 파일, 이미지 폴더 지정)
-  - 목록에 없는 번호는 해당 클래스 배열에 정규식으로 끼워 넣고, JP는 이미지 파일이 없으면 받음(실패분 재시도)
-  - 이미지 폴더는 목록에 있는 클래스 → 매핑 클래스 → `00_updateSvt` 순. 특수 클래스(`beastEresh`(417), `unBeastOlgaMarie`(444) 등)는 직접 분류해 둔 목록 위치를 따름
-  - 새 서번트인데 클래스 배열이 없으면 에러. 에러는 서번트별로 모아 `update_errors.txt`
 
 ## 공통
 - 검증: `npx svelte-check --threshold error`
@@ -20,6 +10,23 @@ SvelteKit(Svelte 5) + Tailwind 정적 사이트(GitHub Pages). 클라이언트 �
 - 모달 등 디자인은 작게 손본다(크게 바꾼 디자인은 거절된 적 있음)
 - 가운뎃점(·)은 주석, 화면 문구, 문서에 쓰지 않는다. 나열은 쉼표로
 - localStorage는 origin(포트 포함)별로 분리됨. `localhost` 주소가 다르면 데이터가 비어 보임(삭제된 것 아님)
+
+## 서번트 데이터
+
+### 목록 (`src/lib`)
+- `svtList5.js`: `svt5Ids` 서버별(KR/JP/NA) 5성 collectionNo 목록
+- `svtList4.js`: `svt4Ids` 서버별(KR/JP/NA) 4성 목록. 클래스 폴더 01~13(비스트/언비스트 없음)
+- `eventList.js`: 직접 관리하는 `dlTicketIds`(1억DL), `luckyBagIds`(확정가챠), `destinyMaxId`. 5성 전용, 자동 갱신 안 됨
+- `svtList.js`: 위 파일들을 모아 `serverServantIds`(목록 옵션 값별: KR/JP/NA=5성, `dlTicket`=1억DL, `luckyBag`), `svt4Ids`, `svtClassMap`(ID→클래스 폴더), `svtRarityMap`(ID→4|5, 둘 다 JP 기준), `destinyMaxId`를 내보냄. 체크리스트는 이 파일만 import
+
+### 이미지
+- 서번트 얼굴: 5성 `static/images/svt5/<클래스폴더>/<collectionNo>.png`, 4성 `static/images/svt4/...`
+
+### 자동 갱신 (`updateSvt.js`, GitHub Actions가 하루 3번 실행)
+- 서버마다 Atlas Academy `basic_servant.json`을 한 번 받아 5성, 4성을 한 루프에서 같은 규칙으로 처리(`RARITY_TARGETS`가 등급별 목록 파일, 이미지 폴더 지정)
+- 목록에 없는 번호는 해당 클래스 배열에 정규식으로 끼워 넣고, JP는 이미지 파일이 없으면 받음(실패분 재시도)
+- 이미지 폴더는 목록에 있는 클래스 → 매핑 클래스 → `00_updateSvt` 순. 특수 클래스(`beastEresh`(417), `unBeastOlgaMarie`(444) 등)는 직접 분류해 둔 목록 위치를 따름
+- 새 서번트인데 클래스 배열이 없으면 에러. 에러는 서번트별로 모아 `update_errors.txt`
 
 ## 컨버터
 
@@ -65,8 +72,7 @@ SvelteKit(Svelte 5) + Tailwind 정적 사이트(GitHub Pages). 클라이언트 �
 - `'5+4grandGrail'`(화면 문구 '★5+★4(관위, 성배)'): 5성 전부와, 4성 중 보유 중이면서 관위이거나 성배 Lv100 이상(`grailTier(state, 4) >= 100`)인 서번트만
 - 화면 줄은 클래스마다 한 줄: `listRows`(`{ key, group, ids5, ids4 }`)에 출력 필터를 적용한 `filteredRows`(`{ key, group, ids, gapIndex }`)로 그린다. 클래스 아이콘 → 5성 → 빈 칸 하나 → 4성 순서이고, 빈 칸은 5성과 4성이 둘 다 있을 때만 첫 4성 앞(`gapIndex`, 없으면 -1)
 - 통계는 `listRows`, 이미지 저장 폭은 `filteredRows` 기준(빈 칸도 한 칸으로 셈)
-- 5성 전용 옵션(1억DL 테두리, 데스티니)과 데스티니 칸, 저장 버튼은 5성이 보일 때(`isFiveStarShown`)만 보이고, ★4일 때는 숨기되 켜짐 설정값은 유지
-- 서번트 이미지 경로는 `svtImageSrc(id)` 하나로 만듦(`images/svt{등급}/{클래스}/{번호}.png`)
+- 1억DL 테두리, 데스티니 옵션은 등급과 상관없이 항상 보인다
 
 ### 칼데아 JSON 불러오기
 - 칼데아 앱 "사용자 데이터" 내보내기(`.json`)만 받음. 함수: `parseChaldeaUserdata`, `importJSON`, `findImportConflicts`, `applyImport`
@@ -79,9 +85,11 @@ SvelteKit(Svelte 5) + Tailwind 정적 사이트(GitHub Pages). 클라이언트 �
 
 ### 데스티니 (옵션 '데스티니(KR)')
 - 클래스 14칸(7×2)에 계정별로 1명씩 선택. 후보는 JP 5성 목록 중 `destinyMaxId` 이하
+- 옵션을 켜면 등급과 상관없이 데스티니 칸과 '데스티니 저장' 버튼이 나온다
 - `saveDestinyImage`: 캡처할 때 고정 폭을 주고 `mt-8`을 없애야 아래가 잘리지 않음. 빈 칸은 숨김
 
 ### 이미지
+- 서번트 이미지 경로는 `svtImageSrc(id)` 하나로 만듦(`images/svt{등급}/{클래스}/{번호}.png`)
 - PNG 저장은 `html-to-image`의 `toPng`(공통 함수 `capturePng`)
 - `static/images/manual4.png`: JSON 내보내기 안내(설정→사용자 데이터→다른이름으로 저장). `manual4_csv.png`는 옛 CSV 버전 백업
 

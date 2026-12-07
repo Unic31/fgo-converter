@@ -68,11 +68,9 @@
 	// 서버 목록(KR/JP/NA)에만 적용하고, 1억DL 확정가챠는 5성 전용
 	let rarityMode = $state('5');
 	let hasRarityOption = $derived(Boolean(svt4Ids[currentServer]));
-	// 지금 화면에 5성 / 4성이 나오는지. 5성 전용 옵션(1억DL 테두리, 데스티니)은 5성이 나올 때만 보인다
+	// 지금 화면에 5성 / 4성이 나오는지
 	let isFiveStarShown = $derived(!hasRarityOption || rarityMode !== '4');
 	let isFourStarShown = $derived(hasRarityOption && rarityMode !== '5');
-	// 데스티니 칸 저장 버튼: 옵션이 켜져 있어도 4성만 볼 때는 숨긴다(켜짐 설정값은 그대로 유지)
-	let isDestinyShown = $derived(isDestiny && isFiveStarShown);
 	// 화면에 그릴 줄 목록 [{ key, group, ids5, ids4 }]: 클래스마다 한 줄(그 안에 5성 → 4성)
 	let listRows = $derived.by(() => {
 		const lists5 = isFiveStarShown ? serverServantIds[currentServer] : {};
@@ -752,20 +750,18 @@
 				<option value={true}>{t.listOption7b}</option>
 			</select>
 		</label>
-		{#if isFiveStarShown}
-			<label class="option-label">
-				<span class="option-title"> {t.listOption8} </span>
-				<span class="option-select flex items-center justify-center">
-					<input type="checkbox" bind:checked={isDlTicketBorder} class="h-5 w-5 cursor-pointer" />
-				</span>
-			</label>
-			<label class="option-label">
-				<span class="option-title"> {t.listOption9} </span>
-				<span class="option-select flex items-center justify-center">
-					<input type="checkbox" bind:checked={isDestiny} class="h-5 w-5 cursor-pointer" />
-				</span>
-			</label>
-		{/if}
+		<label class="option-label">
+			<span class="option-title"> {t.listOption8} </span>
+			<span class="option-select flex items-center justify-center">
+				<input type="checkbox" bind:checked={isDlTicketBorder} class="h-5 w-5 cursor-pointer" />
+			</span>
+		</label>
+		<label class="option-label">
+			<span class="option-title"> {t.listOption9} </span>
+			<span class="option-select flex items-center justify-center">
+				<input type="checkbox" bind:checked={isDestiny} class="h-5 w-5 cursor-pointer" />
+			</span>
+		</label>
 	</div>
 	<!-- 1줄: 불러오기/초기화, 2줄: 저장 버튼들(데스티니 켜면 3개가 한 줄에 균등 배치) -->
 	<div class="flex flex-col gap-2 break-keep">
@@ -786,7 +782,7 @@
 					{t.btnSaveDouble}
 				</button>
 			{/if}
-			{#if isDestinyShown}
+			{#if isDestiny}
 				<button class="option-btn color-blue flex-1" onclick={saveDestinyImage}>
 					{t.btnSaveDestiny}
 				</button>
@@ -910,7 +906,7 @@
 			{/if}
 		{/each}
 	</div>
-	{#if isDestinyShown}
+	{#if isDestiny}
 		<div
 			bind:this={destinyCaptureArea}
 			class="flex flex-col gap-3 {destinyExportWidth > 0 ? 'm-0! rounded-xl p-4' : 'mt-8'}"
