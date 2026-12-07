@@ -74,7 +74,58 @@
 		}
 	});
 
-	// TO DO
+
+	// 나중에 다른 스킬을 발동시키는 버프. svals의 Value가 발동할 스킬 ID
+	const TRIGGER_BUFF_TYPES = ['delayFunction', 'selfturnendFunction', 'attackAfterFunction'];
+
+	// 발동되는 스킬을 끝까지 따라가서 자신에게 일어나는 일을 찾음: 'death' | 'retreat' | 'hpLoss' | null
+	async function findTriggeredResult(skillId, depth = 0) {
+		if (depth > 5) return null;
+		const res = await fetch(`https://api.atlasacademy.io/nice/JP/skill/${skillId}`);
+		if (!res.ok) {
+			console.warn(`발동 스킬(ID: ${skillId}) 로드 실패`);
+			return null;
+		}
+		const skill = await res.json();
+		let result = null;
+		const nextSkillIds = [...(skill.script?.additionalSkillId ?? [])];
+		for (const func of skill.functions) {
+			if (func.funcTargetType === 'self') {
+				if (func.funcType === 'forceInstantDeath') return 'death';
+				if (func.funcType === 'moveToLastSubmember') return 'retreat';
+				if (func.funcType === 'lossHp') result = 'hpLoss';
+			}
+			if (func.buffs?.some((b) => TRIGGER_BUFF_TYPES.includes(b.type))) {
+				nextSkillIds.push(func.svals[0].Value);
+			}
+		}
+		for (const nextId of nextSkillIds) {
+			const nextResult = await findTriggeredResult(nextId, depth + 1);
+			if (nextResult === 'death' || nextResult === 'retreat') return nextResult;
+			result ??= nextResult;
+		}
+		return result;
+	}
+
+	// 스킬을 쓰면 나중에 퇴장(자폭/후퇴)하는지 판정. turn: 몇 번째 턴 종료 때인지, targetType: 'self' | 'ptOne'
+	async function findSkillLeave(skill) {
+		// HP를 1만 남기는 스킬(종토리)은 이어지는 HP 감소로 그 턴에 사망
+		const isHpDrained = skill.functions.some(
+			(f) =>
+				f.funcType === 'lossHpPerSafe' && f.funcTargetType === 'self' && f.svals[0].Value >= 1000
+		);
+		for (const func of skill.functions) {
+			if (!func.buffs?.some((b) => TRIGGER_BUFF_TYPES.includes(b.type))) continue;
+			const result = await findTriggeredResult(func.svals[0].Value);
+			if (result === 'death' || result === 'retreat') {
+				return { type: result, turn: func.svals[0].Turn, targetType: func.funcTargetType };
+			}
+			if (result === 'hpLoss' && isHpDrained) {
+				return { type: 'death', turn: 1, targetType: 'self' };
+			}
+		}
+		return null;
+	}
 
 	async function fetchSvtDetails(svtList) {
 		if (!svtList) return [];
@@ -95,11 +146,12 @@
 
 				// 서번트가 사용하는 보구, 스킬
 				const activeNP = data.noblePhantasms?.find((np) => np.id === svt.tdId) || null;
-				const activeSkills = svt.skillIds
-					? svt.skillIds.map((skillId) => {
-							return data.skills?.find((s) => s.id === skillId) || null;
-						})
-					: [];
+				const activeSkills = await Promise.all(
+					(svt.skillIds ?? []).map(async (skillId) => {
+						const skill = data.skills?.find((s) => s.id === skillId);
+						return skill ? { ...skill, leave: await findSkillLeave(skill) } : null;
+					})
+				);
 
 				let svtImg;
 				if (svt.limitCount <= 4) {
@@ -221,7 +273,6 @@
 			return '';
 		}
 		let command = '';
-		let delayedActions = [];
 		// 던전마다 몹 배치가 다르므로 시작 몹 타겟은 설정하지 않음. 스킬 쓸때만 타겟이 적이면 그것만 계산
 		let currentEnemyTarget = null;
 		// 서번트 교체가 있었을경우 해당 위치 미리 저장
@@ -326,31 +377,15 @@
 						const latestSkill = svtInfo.activeSkills[action.skill];
 						const isTargeting = isPtOneTargetingSkill(latestSkill);
 
-						// 하베트롯(404200) 3스킬 -> 턴 종료 시 자폭
-						if (svtInfo.svtId === 404200 && action.skill === 2) {
-							delayedActions.push({ type: 'death', svtIdx: action.svt });
-						}
-						// 종토리(1102200) 3스킬 -> 턴 종료 시 자폭
-						else if (svtInfo.svtId === 1102200 && action.skill === 2) {
-							delayedActions.push({ type: 'death', svtIdx: action.svt });
-						}
-						// 만붕이(403900) 2스킬 -> 턴 종료 시 자폭
-						else if (svtInfo.svtId === 403900 && action.skill === 1) {
-							delayedActions.push({ type: 'death', svtIdx: action.svt });
-						}
-						// 수영복 클로에(1101600) 2스킬 -> 턴 종료 시 후퇴
-						else if (svtInfo.svtId === 1101600 && action.skill === 1) {
-							delayedActions.push({ type: 'retreat', svtIdx: action.svt });
-						}
-						// 앙리마유(1100100) 3스킬 -> 5턴 즉사 타이머 부여
-						else if (svtInfo.svtId === 1100100 && action.skill === 2) {
-							svtInfo.deathTimer = 5;
-						}
-						// 아스칼리포스(1002200) 3스킬 -> 대상에게 3턴 뒤 즉사 타이머 부여
-						else if (svtInfo.svtId === 1002200 && action.skill === 2) {
-							const targetIdx = action.options?.playerTarget;
-							if (targetIdx !== undefined && frontSvtList[targetIdx]) {
-								frontSvtList[targetIdx].deathTimer = 3;
+						// 자폭/후퇴 예약. 자리가 아니라 서번트에게 기록해서 교체돼도 따라감
+						const leave = latestSkill?.leave;
+						if (leave) {
+							const leaveSvt =
+								leave.targetType === 'ptOne'
+									? frontSvtList[action.options?.playerTarget]
+									: svtInfo;
+							if (leaveSvt && !(leaveSvt.leave?.turn < leave.turn)) {
+								leaveSvt.leave = { type: leave.type, turn: leave.turn };
 							}
 						}
 
@@ -533,28 +568,16 @@
 				attackActionCmd += ',#,';
 				command += enemyTargetCmd + attackActionCmd;
 
-				// 턴 종료시(attack 후) 전열 서번트들의 deathTimer -1
+				// 턴 종료시(attack 후) 전열 서번트들의 남은 턴을 줄이고, 다 된 서번트는 퇴장
 				frontSvtList.forEach((svt, idx) => {
-					if (svt && svt.deathTimer !== undefined) {
-						svt.deathTimer -= 1;
-						if (svt.deathTimer <= 0) {
-							delayedActions.push({ type: 'death', svtIdx: idx });
-							delete svt.deathTimer;
-						}
+					if (!svt?.leave) return;
+					svt.leave.turn -= 1;
+					if (svt.leave.turn <= 0) {
+						const isRetreat = svt.leave.type === 'retreat';
+						delete svt.leave;
+						replaceSvt(idx, isRetreat);
 					}
 				});
-
-				// 예약해둔 지연스킬 발동(자폭, 후퇴) 일괄 실행
-				if (delayedActions.length > 0) {
-					delayedActions.forEach((delAct) => {
-						if (delAct.type === 'death') {
-							replaceSvt(delAct.svtIdx, false);
-						} else if (delAct.type === 'retreat') {
-							replaceSvt(delAct.svtIdx, true);
-						}
-					});
-					delayedActions = [];
-				}
 			}
 		});
 		if (command.endsWith(',#,')) {
