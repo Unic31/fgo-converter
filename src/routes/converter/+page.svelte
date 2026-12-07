@@ -161,6 +161,42 @@
 	/>
 </svelte:head>
 
+{#snippet emptyBox(sizeClass)}
+	<div
+		class="{sizeClass} flex items-center justify-center rounded-xl border-2 border-dashed border-gray-200 text-lg text-gray-300 dark:border-gray-600 dark:text-gray-500"
+	>
+		Empty
+	</div>
+{/snippet}
+
+{#snippet jsonPanel(title, data, textColor)}
+	<div class="relative rounded-lg bg-gray-900 p-4">
+		<div class="mb-2 flex items-center justify-between">
+			<h3 class="text-sm font-bold text-gray-400">압축 해제된 {title} JSON 데이터</h3>
+			<button
+				onclick={() => copyToClipboard(data)}
+				class="rounded bg-gray-700 px-2 py-1 text-xs text-gray-200 transition-colors hover:bg-gray-600"
+			>
+				복사하기 📑
+			</button>
+		</div>
+
+		<div class="max-h-50 overflow-auto text-xs {textColor}">
+			<pre>{JSON.stringify(data, null, 2)}</pre>
+		</div>
+	</div>
+{/snippet}
+
+{#snippet guideButton(title, isOpen, onclick)}
+	<button
+		class="w-full cursor-pointer rounded bg-gray-100 p-2 text-left font-bold dark:bg-gray-700"
+		{onclick}
+	>
+		{title}
+		{isOpen ? '▲' : '▼'}
+	</button>
+{/snippet}
+
 <div class="grid w-full grid-cols-[1fr_auto] grid-rows-[1fr_auto] gap-x-3 gap-y-2">
 	<h1 class="col-start-1 row-start-1 flex">
 		<span class="my-font self-end text-3xl leading-none">FGO Converter</span>
@@ -230,11 +266,7 @@
 				class="h-full w-full rounded-lg object-cover"
 			/>
 		{:else if svtData.length > 0 && !mcData}
-			<div
-				class="flex h-full w-full items-center justify-center rounded-xl border-2 border-dashed border-gray-200 text-lg text-gray-300 dark:border-gray-600 dark:text-gray-500"
-			>
-				Empty
-			</div>
+			{@render emptyBox('h-full w-full')}
 		{:else if svtData.length > 0 && mcData}
 			<img
 				src={mcData?.extraAssets?.item?.female || mcData?.extraAssets?.item?.male}
@@ -285,23 +317,11 @@
 							{/if}
 						</div>
 					{:else}
-						<div
-							class="flex h-[28%] w-full shrink-0 items-center justify-center rounded-xl border-2 border-dashed border-gray-200 text-lg text-gray-300 dark:border-gray-600 dark:text-gray-500"
-						>
-							Empty
-						</div>
+						{@render emptyBox('h-[28%] w-full shrink-0')}
 					{/if}
 				{:else}
-					<div
-						class="mb-2 flex w-full flex-1 items-center justify-center rounded-xl border-2 border-dashed border-gray-200 text-lg text-gray-300 dark:border-gray-600 dark:text-gray-500"
-					>
-						Empty
-					</div>
-					<div
-						class="flex h-[28%] w-full shrink-0 items-center justify-center rounded-xl border-2 border-dashed border-gray-200 text-lg text-gray-300 dark:border-gray-600 dark:text-gray-500"
-					>
-						Empty
-					</div>
+					{@render emptyBox('mb-2 w-full flex-1')}
+					{@render emptyBox('h-[28%] w-full shrink-0')}
 				{/if}
 			</div>
 		{/each}
@@ -409,51 +429,9 @@
 		<div
 			class="flex cursor-pointer items-center rounded border border-gray-200 bg-white p-3 font-mono break-all text-gray-900 transition-colors dark:border-gray-700 dark:bg-gray-800 dark:text-gray-100"
 		></div>
-		<div class="relative rounded-lg bg-gray-900 p-4">
-			<div class="mb-2 flex items-center justify-between">
-				<h3 class="text-sm font-bold text-gray-400">압축 해제된 전체 JSON 데이터</h3>
-				<button
-					onclick={() => copyToClipboard(decodedData)}
-					class="rounded bg-gray-700 px-2 py-1 text-xs text-gray-200 transition-colors hover:bg-gray-600"
-				>
-					복사하기 📑
-				</button>
-			</div>
-
-			<div class="max-h-50 overflow-auto text-xs text-green-400">
-				<pre>{JSON.stringify(decodedData, null, 2)}</pre>
-			</div>
-		</div>
-		<div class="relative rounded-lg bg-gray-900 p-4">
-			<div class="mb-2 flex items-center justify-between">
-				<h3 class="text-sm font-bold text-gray-400">압축 해제된 DELEGATE JSON 데이터</h3>
-				<button
-					onclick={() => copyToClipboard(decodedData.delegate)}
-					class="rounded bg-gray-700 px-2 py-1 text-xs text-gray-200 transition-colors hover:bg-gray-600"
-				>
-					복사하기 📑
-				</button>
-			</div>
-
-			<div class="max-h-50 overflow-auto text-xs text-green-400">
-				<pre>{JSON.stringify(decodedData?.delegate, null, 2)}</pre>
-			</div>
-		</div>
-		<div class="relative rounded-lg bg-gray-900 p-4">
-			<div class="mb-2 flex items-center justify-between">
-				<h3 class="text-sm font-bold text-gray-400">압축 해제된 ACTIONS JSON 데이터</h3>
-				<button
-					onclick={() => copyToClipboard(decodedData.actions)}
-					class="rounded bg-gray-700 px-2 py-1 text-xs text-gray-200 transition-colors hover:bg-gray-600"
-				>
-					복사하기 📑
-				</button>
-			</div>
-
-			<div class="max-h-50 overflow-auto text-xs text-blue-400">
-				<pre>{JSON.stringify(decodedData?.actions, null, 2)}</pre>
-			</div>
-		</div>
+		{@render jsonPanel('전체', decodedData, 'text-green-400')}
+		{@render jsonPanel('DELEGATE', decodedData?.delegate, 'text-green-400')}
+		{@render jsonPanel('ACTIONS', decodedData?.actions, 'text-blue-400')}
 	</div>
 {/if}
 <div class="text-red-600 transition-colors dark:text-red-400">
@@ -480,13 +458,7 @@
 </Modal>
 <Modal bind:isModal={isManualModal} header={t.howtouse}>
 	<div class="flex flex-col gap-2">
-		<button
-			class="w-full cursor-pointer rounded bg-gray-100 p-2 text-left font-bold dark:bg-gray-700"
-			onclick={() => (showGuide1 = !showGuide1)}
-		>
-			{t.converterGuide.guide1}
-			{showGuide1 ? '▲' : '▼'}
-		</button>
+		{@render guideButton(t.converterGuide.guide1, showGuide1, () => (showGuide1 = !showGuide1))}
 
 		{#if showGuide1}
 			<div class="flex flex-col gap-1 rounded border border-gray-200 p-2 dark:border-gray-700">
@@ -500,13 +472,7 @@
 			</div>
 		{/if}
 
-		<button
-			class="w-full cursor-pointer rounded bg-gray-100 p-2 text-left font-bold dark:bg-gray-700"
-			onclick={() => (showGuide2 = !showGuide2)}
-		>
-			{t.converterGuide.guide2}
-			{showGuide2 ? '▲' : '▼'}
-		</button>
+		{@render guideButton(t.converterGuide.guide2, showGuide2, () => (showGuide2 = !showGuide2))}
 
 		{#if showGuide2}
 			<div class="flex flex-col gap-1 rounded border border-gray-200 p-2 dark:border-gray-700">
