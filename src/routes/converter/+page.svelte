@@ -76,7 +76,12 @@
 
 
 	// 나중에 다른 스킬을 발동시키는 버프. svals의 Value가 발동할 스킬 ID
-	const TRIGGER_BUFF_TYPES = ['delayFunction', 'selfturnendFunction', 'attackAfterFunction'];
+	const TRIGGER_BUFF_TYPES = [
+		'delayFunction', // 정해진 턴이 지나면 발동 (하베트롯, 앙리마유, 아스칼리포스, 클로에수영복)
+		'selfturnendFunction', // 자신의 턴이 끝날 때마다 발동 (종토리)
+		'attackAfterFunction', // 공격한 뒤 발동 (만드리카르도)
+		'treasureDeviceAfterFunction' // 보구를 사용한 뒤 발동 (릴리스수영복)
+	];
 
 	// 발동되는 스킬을 끝까지 따라가서 자신에게 일어나는 일을 찾음: 'death' | 'retreat' | 'hpLoss' | null
 	async function findTriggeredResult(skillId, depth = 0) {
@@ -114,7 +119,7 @@
 		return result;
 	}
 
-	// 스킬을 쓰면 나중에 퇴장(자폭/후퇴)하는지 판정. turn: 몇 번째 턴 종료 때인지, targetType: 'self' | 'ptOne'
+	// 스킬 사용 후 퇴장(자폭/후퇴)하는지 판정 (퇴장 없으면 null)
 	async function findSkillLeave(skill) {
 		// HP를 1만 남기는 스킬(종토리)은 이어지는 HP 감소로 그 턴에 사망
 		const isHpDrained = skill.functions.some(
@@ -125,7 +130,13 @@
 			if (!func.buffs?.some((b) => TRIGGER_BUFF_TYPES.includes(b.type))) continue;
 			const result = await findTriggeredResult(func.svals[0].Value);
 			if (result === 'death' || result === 'retreat') {
-				return { type: result, turn: func.svals[0].Turn, targetType: func.funcTargetType };
+				return {
+					type: result, // 'death'(자폭) | 'retreat'(후퇴)
+					turn: func.svals[0].Turn, // 몇 번째 턴 종료에 퇴장 (onNp면 효과가 유지되는 턴)
+					targetType: func.funcTargetType, // 'self'(자신) | 'ptOne'(선택한 아군)
+					onNp: func.buffs.some((b) => b.type === 'treasureDeviceAfterFunction'), // 보구를 써야 퇴장
+					selectIdx: func.svals[0].ActSelectIndex // 이 선택지를 골랐을 때만 해당 (선택 없으면 undefined)
+				};
 			}
 			if (result === 'hpLoss' && isHpDrained) {
 				return { type: 'death', turn: 1, targetType: 'self' };
@@ -384,20 +395,9 @@
 						const latestSkill = svtInfo.activeSkills[action.skill];
 						const isTargeting = isPtOneTargetingSkill(latestSkill);
 
-						// 자폭/후퇴 예약. 자리가 아니라 서번트에게 기록해서 교체돼도 따라감
-						const leave = latestSkill?.leave;
-						if (leave) {
-							const leaveSvt =
-								leave.targetType === 'ptOne'
-									? frontSvtList[action.options?.playerTarget]
-									: svtInfo;
-							if (leaveSvt && !(leaveSvt.leave?.turn < leave.turn)) {
-								leaveSvt.leave = { type: leave.type, turn: leave.turn };
-							}
-						}
-
 						let skillCmd = svtSkillMap[action.svt][action.skill];
 						let optionCmd = '';
+						let choiceIdx;
 						let targetCmd =
 							isTargeting && action.options?.playerTarget !== undefined
 								? (action.options.playerTarget + 1).toString()
@@ -406,7 +406,7 @@
 						if (latestSkill?.script?.SelectAddInfo) {
 							const optionCount = latestSkill.script.SelectAddInfo[0]?.btn?.length || 0;
 							if (optionCount > 0) {
-								const choiceIdx = skillSelectList.shift();
+								choiceIdx = skillSelectList.shift();
 								if (choiceIdx !== undefined) {
 									const options = [];
 									const alphabet = ['A', 'B', 'C', 'D', 'E'];
@@ -431,6 +431,22 @@
 											svtInfo.activeNP = { ...svtInfo.activeNP, effectFlags: ['attackEnemyOne'] };
 										}
 									}
+								}
+							}
+						}
+
+						// 자폭/후퇴 예약. 자리가 아니라 서번트에게 기록해서 교체돼도 따라감
+						const leave = latestSkill?.leave;
+						if (leave && (leave.selectIdx === undefined || leave.selectIdx === choiceIdx)) {
+							if (leave.onNp) {
+								svtInfo.npLeaveTurn = leave.turn;
+							} else {
+								const leaveSvt =
+									leave.targetType === 'ptOne'
+										? frontSvtList[action.options?.playerTarget]
+										: svtInfo;
+								if (leaveSvt && !(leaveSvt.leave?.turn < leave.turn)) {
+									leaveSvt.leave = { type: leave.type, turn: leave.turn };
 								}
 							}
 						}
@@ -528,8 +544,9 @@
 						const svtInfo = frontSvtList[atk.svt];
 						const currentNP = svtInfo?.activeNP;
 
-						// 자폭
+						// 자폭 (보구 자체의 효과이거나, 스킬로 걸어둔 '보구 사용 후 즉사')
 						if (
+							svtInfo?.npLeaveTurn > 0 ||
 							currentNP?.functions?.some(
 								(func) => func.funcType === 'forceInstantDeath' && func.funcTargetType === 'self'
 							)
@@ -577,6 +594,7 @@
 
 				// 턴 종료시(attack 후) 전열 서번트들의 남은 턴을 줄이고, 다 된 서번트는 퇴장
 				frontSvtList.forEach((svt, idx) => {
+					if (svt?.npLeaveTurn > 0) svt.npLeaveTurn -= 1;
 					if (!svt?.leave) return;
 					svt.leave.turn -= 1;
 					if (svt.leave.turn <= 0) {
