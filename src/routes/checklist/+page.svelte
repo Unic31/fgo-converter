@@ -11,14 +11,15 @@
 	};
 	// i18n 문구의 {키} 자리를 값으로 채운다
 	const fmt = (str, vars) => str.replace(/\{(\w+)\}/g, (m, k) => vars[k] ?? m);
-	// 문구를 {키} 기준으로 텍스트/자리표시 조각으로 나눈다(링크·아이콘을 끼워 넣을 때 사용)
+	// 문구를 {키} 기준으로 텍스트/자리표시 조각으로 나눈다(링크, 아이콘을 끼워 넣을 때 사용)
 	const splitTpl = (str) =>
 		str.split(/(\{\w+\})/).map((part) => {
 			const m = part.match(/^\{(\w+)\}$/);
 			return m ? { key: m[1] } : { text: part };
 		});
-	import { serverServantIds, svtClassMap, destinyMaxId } from '$lib/svtList.js';
-	import { GRAIL_100, GRAIL_120, getGrail, grailTier } from '$lib/grail.js';
+	import { serverServantIds, svt4Ids, svtClassMap, svtRarityMap, destinyMaxId } from '$lib/svtList.js';
+	const svtImageSrc = (id) => `${base}/images/svt${svtRarityMap[id]}/${svtClassMap[id]}/${id}.png`;
+	import { getGrail, getGrailCounts, grailTier } from '$lib/grail.js';
 	import { SvelteMap } from 'svelte/reactivity';
 	import { browser } from '$app/environment';
 	import { toPng } from 'html-to-image';
@@ -26,7 +27,7 @@
 	let captureArea;
 	let isLoading = $state(false);
 	let isLimitNp = $state(false);
-	let isSvt5Border = $state(false);
+	let isDlTicketBorder = $state(false);
 	let isDestiny = $state(false);
 	// 데스티니 줄: 클래스 폴더 순서(위 7칸 / 아래 7칸). 선택한 서번트 ID는 계정별로 따로 저장한다.
 	const destinyRows = [
@@ -35,7 +36,6 @@
 	];
 	let destinyAll = $state({}); // { [accountId]: { [classFolder]: collectionNo } }
 	let destinyPicks = $derived(destinyAll[currentId] ?? {});
-	// 좁은 화면에서는 칸이 겹치지 않도록 열 너비에 맞춰 줄어들고, 넓을 때는 아이콘 크기 설정까지만 커진다.
 	let destinySizeClass = $derived(
 		iconSize === 's' ? 'max-w-11' : iconSize === 'l' ? 'max-w-18' : 'max-w-14'
 	);
@@ -52,7 +52,7 @@
 		destinyAll[currentId] = picks;
 		isDestinyModal = false;
 	}
-	const svt5Ids = new Set(Object.values(serverServantIds.svt5).flat());
+	const dlTicketIdSet = new Set(Object.values(serverServantIds.dlTicket).flat());
 	let exportTargetWidth = $state(0); // 0이면 기본 폭, 숫자가 들어가면 캡처용 고정 폭
 	let destinyExportWidth = $state(0); // 데스티니 단독 저장 시 캡처용 고정 폭
 	let destinyCaptureArea = $state();
@@ -64,7 +64,33 @@
 	let showGuide1 = $state(false);
 	let showGuide2 = $state(false);
 	let currentServer = $state('KR');
-	let currentData = $derived(serverServantIds[currentServer]);
+	// 등급 옵션: '5' | '4' | '5+4grandGrail'(5성 + 관위, 성배 Lv100 이상 4성) | 'all'.
+	// 서버 목록(KR/JP/NA)에만 적용하고, 1억DL 확정가챠는 5성 전용
+	let rarityMode = $state('5');
+	let hasRarityOption = $derived(Boolean(svt4Ids[currentServer]));
+	// 지금 화면에 5성 / 4성이 나오는지. 5성 전용 옵션(1억DL 테두리, 데스티니)은 5성이 나올 때만 보인다
+	let isFiveStarShown = $derived(!hasRarityOption || rarityMode !== '4');
+	let isFourStarShown = $derived(hasRarityOption && rarityMode !== '5');
+	// 데스티니 칸 저장 버튼: 옵션이 켜져 있어도 4성만 볼 때는 숨긴다(켜짐 설정값은 그대로 유지)
+	let isDestinyShown = $derived(isDestiny && isFiveStarShown);
+	// 화면에 그릴 줄 목록 [{ key, group, ids5, ids4 }]: 클래스마다 한 줄(그 안에 5성 → 4성)
+	let listRows = $derived.by(() => {
+		const lists5 = isFiveStarShown ? serverServantIds[currentServer] : {};
+		const lists4 = isFourStarShown ? svt4Ids[currentServer] : {};
+		const groups = [...new Set([...Object.keys(lists5), ...Object.keys(lists4)])];
+		// '5+4grandGrail'이면 4성은 보유 중이면서 관위이거나 성배 Lv100 이상(4성은 성배 7개 이상)인 서번트만
+		const isFourStarKept = (id) => {
+			if (rarityMode !== '5+4grandGrail') return true;
+			const state = svtStates.get(id);
+			return state?.npLv >= 1 && (Boolean(state.isGrand) || grailTier(state, 4) >= 100);
+		};
+		return groups.map((group) => ({
+			key: group,
+			group,
+			ids5: lists5[group] ?? [],
+			ids4: (lists4[group] ?? []).filter(isFourStarKept)
+		}));
+	});
 	let fileInput; // json file input
 	const defaultAccounts = {
 		accountA: { name: 'A', svt_data: {} },
@@ -76,22 +102,24 @@
 	let currentId = $state('accountA');
 	let svtStates = new SvelteMap();
 	let filterMode = $state('all');
-	let filteredData = $derived.by(() => {
-		if (filterMode === 'all') return currentData;
-		const result = {};
-		for (const [classFolder, ids] of Object.entries(currentData)) {
-			const filteredIds = ids.filter((id) => {
-				const state = svtStates.get(id);
-				const isOwned = state && state.npLv >= 1;
-				if (filterMode === 'owned') return isOwned;
-				if (filterMode === 'unowned') return !isOwned;
-				return true;
-			});
-			if (filteredIds.length > 0) {
-				result[classFolder] = filteredIds;
-			}
-		}
-		return result;
+	// 출력 옵션(보유/미보유)을 적용한 줄 목록 [{ key, group, ids, gapIndex }]. 빈 줄은 그릴 때 건너뛴다.
+	// ids 는 5성 → 4성 순서이고, 둘 다 있으면 첫 4성 앞(gapIndex)에 빈 칸 하나를 둔다(없으면 -1)
+	let filteredRows = $derived.by(() => {
+		const isShownByFilter = (id) => {
+			if (filterMode === 'all') return true;
+			const isOwned = svtStates.get(id)?.npLv >= 1;
+			return filterMode === 'owned' ? isOwned : !isOwned;
+		};
+		return listRows.map((row) => {
+			const ids5 = row.ids5.filter(isShownByFilter);
+			const ids4 = row.ids4.filter(isShownByFilter);
+			return {
+				key: row.key,
+				group: row.group,
+				ids: [...ids5, ...ids4],
+				gapIndex: ids5.length > 0 && ids4.length > 0 ? ids5.length : -1
+			};
+		});
 	});
 	const grandBorderColor = '#0087f5';
 	let iconSize = $state('m');
@@ -107,8 +135,8 @@
 		let np5PlusCount = 0;
 
 		const uniqueIds = new Set();
-		for (const ids of Object.values(currentData)) {
-			for (const id of ids) {
+		for (const row of listRows) {
+			for (const id of [...row.ids5, ...row.ids4]) {
 				uniqueIds.add(id);
 			}
 		}
@@ -179,9 +207,9 @@
 		isLoading = true;
 
 		// 캡처에 필요한 픽셀 너비 계산
-		const classArrays = Object.values(filteredData);
-		const maxServantsCount =
-			classArrays.length > 0 ? Math.max(...classArrays.map((ids) => ids.length)) : 0;
+		// 5성과 4성 사이 빈 칸도 한 칸으로 센다
+		const rowSlotCounts = filteredRows.map((row) => row.ids.length + (row.gapIndex >= 0 ? 1 : 0));
+		const maxServantsCount = rowSlotCounts.length > 0 ? Math.max(...rowSlotCounts) : 0;
 
 		let iconPx = 56;
 		if (iconSize === 's') iconPx = 44;
@@ -318,7 +346,7 @@
 			} else {
 				const items = findImportConflicts(parsed);
 				if (items.length > 0) {
-					// 보구 하락·관위 해제가 있으면 항목별로 고르게 한다(기본값은 기존 유지)
+					// 보구 하락, 관위 해제가 있으면 항목별로 고르게 한다(기본값은 기존 유지)
 					importPending = { parsed, items };
 					isImportConflictModal = true;
 				} else {
@@ -350,10 +378,10 @@
 			const cur = svtStates.get(id);
 			const imported = parsed.get(id);
 			// 불러온 데이터에 없는(미보유) 서번트는 보구 항목에서 통째로 고르므로 제외한다.
-			// 예전 isGrail: true 는 getGrail 로 5개로 읽는다.
+			// 예전 isGrail: true 는 getGrail 로 등급별 Lv100 개수로 읽는다.
 			if (!imported || !(Number(cur?.npLv) >= 1)) continue;
-			const curGrail = getGrail(cur);
-			const nextGrail = getGrail(imported);
+			const curGrail = getGrail(cur, svtRarityMap[id]);
+			const nextGrail = getGrail(imported, svtRarityMap[id]);
 			if (nextGrail < curGrail) {
 				items.push({ key: `grail-${id}`, kind: 'grail', id, from: curGrail, to: nextGrail, useImported: false });
 			}
@@ -483,12 +511,14 @@
 			}
 		} else {
 			if (action === 'isGrail') {
-				// 성배는 개수(grail)로 저장하고 없음 → Lv100(5개) → Lv120(15개) → 없음 순으로 순환한다.
-				// 없음이면 필드를 지운다. 예전 isGrail 필드는 함께 정리한다.
-				const tier = grailTier(currentState);
+				// 성배는 개수(grail)로 저장하고 없음 → Lv100 → Lv120 → 없음 순으로 순환한다
+				// (5성 5개/15개, 4성 7개/17개). 없음이면 필드를 지운다. 예전 isGrail 필드는 함께 정리한다.
+				const rarity = svtRarityMap[id];
+				const tier = grailTier(currentState, rarity);
+				const counts = getGrailCounts(rarity);
 				delete newState.isGrail;
-				if (tier === 0) newState.grail = GRAIL_100;
-				else if (tier === 100) newState.grail = GRAIL_120;
+				if (tier === 0) newState.grail = counts.lv100;
+				else if (tier === 100) newState.grail = counts.lv120;
 				else delete newState.grail;
 			} else if (!currentState[action]) {
 				// 그 외(관위)는 켜질 때만 true로 저장하고, 꺼지면 필드를 지운다
@@ -516,12 +546,13 @@
 		if (browser && isSettingsLoaded) {
 			const settingsToSave = {
 				currentServer,
+				rarityMode,
 				filterMode,
 				iconSize,
 				leftClickMode,
 				rightClickMode,
 				isLimitNp,
-				isSvt5Border,
+				isDlTicketBorder,
 				isDestiny
 			};
 			localStorage.setItem('svt_checklist_settings', JSON.stringify(settingsToSave));
@@ -556,13 +587,19 @@
 		const savedSettings = localStorage.getItem('svt_checklist_settings');
 		if (savedSettings) {
 			const parsedSettings = JSON.parse(savedSettings);
-			if (parsedSettings.currentServer) currentServer = parsedSettings.currentServer;
+			// 예전 1억DL 목록 값 'svt5'는 'dlTicket'으로 읽고, 모르는 목록 값이면 기본값(KR)을 유지한다
+			const savedServer =
+				parsedSettings.currentServer === 'svt5' ? 'dlTicket' : parsedSettings.currentServer;
+			if (serverServantIds[savedServer]) currentServer = savedServer;
+			if (['5', '4', '5+4grandGrail', 'all'].includes(parsedSettings.rarityMode)) rarityMode = parsedSettings.rarityMode;
 			if (parsedSettings.filterMode) filterMode = parsedSettings.filterMode;
 			if (parsedSettings.iconSize) iconSize = parsedSettings.iconSize;
 			if (parsedSettings.leftClickMode) leftClickMode = parsedSettings.leftClickMode;
 			if (parsedSettings.rightClickMode) rightClickMode = parsedSettings.rightClickMode;
 			if (parsedSettings.isLimitNp !== undefined) isLimitNp = parsedSettings.isLimitNp;
-			if (parsedSettings.isSvt5Border !== undefined) isSvt5Border = parsedSettings.isSvt5Border;
+			// 예전 이름 isSvt5Border 로 저장된 값도 읽는다(다음 저장부터 isDlTicketBorder 로 바뀜)
+			const savedDlTicketBorder = parsedSettings.isDlTicketBorder ?? parsedSettings.isSvt5Border;
+			if (savedDlTicketBorder !== undefined) isDlTicketBorder = savedDlTicketBorder;
 			if (parsedSettings.isDestiny !== undefined) isDestiny = parsedSettings.isDestiny;
 		}
 		const savedCurrentId = localStorage.getItem('current_id');
@@ -658,7 +695,22 @@
 				<option value="JP">JP</option>
 				<option value="NA">NA</option>
 				<option value="luckyBag">{t.listOption2luckyBag}</option>
-				<option value="svt5">{t.listOption2svt5}</option>
+				<option value="dlTicket">{t.listOption2dlTicket}</option>
+			</select>
+		</label>
+		<label class="option-label">
+			<span class="option-title"> {t.listOption10} </span>
+			<!-- 1억DL, 확정가챠는 5성 전용이라 ★5로 고정해서 보여준다 -->
+			<select
+				value={hasRarityOption ? rarityMode : '5'}
+				onchange={(e) => (rarityMode = e.currentTarget.value)}
+				disabled={!hasRarityOption}
+				class="option-select disabled:cursor-not-allowed disabled:opacity-50"
+			>
+				<option value="5">★5</option>
+				<option value="4">★4</option>
+				<option value="5+4grandGrail">{t.listOption10grandGrail}</option>
+				<option value="all">{t.listOption3a}</option>
 			</select>
 		</label>
 		<label class="option-label">
@@ -700,18 +752,20 @@
 				<option value={true}>{t.listOption7b}</option>
 			</select>
 		</label>
-		<label class="option-label">
-			<span class="option-title"> {t.listOption8} </span>
-			<span class="option-select flex items-center justify-center">
-				<input type="checkbox" bind:checked={isSvt5Border} class="h-5 w-5 cursor-pointer" />
-			</span>
-		</label>
-		<label class="option-label">
-			<span class="option-title"> {t.listOption9} </span>
-			<span class="option-select flex items-center justify-center">
-				<input type="checkbox" bind:checked={isDestiny} class="h-5 w-5 cursor-pointer" />
-			</span>
-		</label>
+		{#if isFiveStarShown}
+			<label class="option-label">
+				<span class="option-title"> {t.listOption8} </span>
+				<span class="option-select flex items-center justify-center">
+					<input type="checkbox" bind:checked={isDlTicketBorder} class="h-5 w-5 cursor-pointer" />
+				</span>
+			</label>
+			<label class="option-label">
+				<span class="option-title"> {t.listOption9} </span>
+				<span class="option-select flex items-center justify-center">
+					<input type="checkbox" bind:checked={isDestiny} class="h-5 w-5 cursor-pointer" />
+				</span>
+			</label>
+		{/if}
 	</div>
 	<!-- 1줄: 불러오기/초기화, 2줄: 저장 버튼들(데스티니 켜면 3개가 한 줄에 균등 배치) -->
 	<div class="flex flex-col gap-2 break-keep">
@@ -732,7 +786,7 @@
 					{t.btnSaveDouble}
 				</button>
 			{/if}
-			{#if isDestiny}
+			{#if isDestinyShown}
 				<button class="option-btn color-blue flex-1" onclick={saveDestinyImage}>
 					{t.btnSaveDestiny}
 				</button>
@@ -758,25 +812,29 @@
 				: 'grid grid-cols-1 gap-4 md:grid-cols-2'
 			: 'flex flex-col gap-4'}"
 	>
-		{#each Object.entries(filteredData) as [groupName, ids] (groupName)}
-			{#if ids.length > 0}
+		{#each filteredRows as row (row.key)}
+			{#if row.ids.length > 0}
 				<div class="flex flex-wrap gap-2">
 					<img
-						src="{base}/images/class/{getClassImageName(currentServer, groupName)}.png"
-						alt={groupName}
+						src="{base}/images/class/{getClassImageName(currentServer, row.group)}.png"
+						alt={row.group}
 						class="{iconClass} object-contain transition-all duration-300"
 					/>
-					{#each ids as id (id)}
+					{#each row.ids as id, index (id)}
 						{@const classFolder = svtClassMap[id]}
+						{#if index === row.gapIndex}
+							<!-- 5성과 4성 사이 빈 칸 하나 -->
+							<div class="{iconClass} shrink-0"></div>
+						{/if}
 						{#if classFolder}
 							<div
-								class="relative {iconClass} {isSvt5Border && svt5Ids.has(id)
+								class="relative {iconClass} {isDlTicketBorder && dlTicketIdSet.has(id)
 									? 'ring-2 ring-red-500'
 									: ''} cursor-pointer overflow-hidden rounded-md bg-gray-200 transition-all duration-300 hover:scale-105 active:scale-95 dark:bg-gray-700"
 								oncontextmenu={(e) => handleRightClick(e, id)}
 							>
 								<img
-									src="{base}/images/svt/{classFolder}/{id}.png"
+									src={svtImageSrc(id)}
 									alt="SVT {id}"
 									onclick={(e) => handleLeftClick(e, id, 'npLv')}
 									class="absolute inset-0 h-full w-full object-cover transition-all {svtStates.get(
@@ -802,9 +860,9 @@
 											class="flex h-full w-full items-end justify-center transition-colors hover:bg-white/20"
 											onclick={(e) => handleLeftClick(e, id, 'isGrail')}
 										>
-											{#if grailTier(svtStates.get(id)) > 0}
+											{#if grailTier(svtStates.get(id), svtRarityMap[id]) > 0}
 												<img
-													src="{base}/images/grail{grailTier(svtStates.get(id))}.png"
+													src="{base}/images/grail{grailTier(svtStates.get(id), svtRarityMap[id])}.png"
 													alt="grail"
 													class="w-full object-contain drop-shadow-md"
 												/>
@@ -852,7 +910,7 @@
 			{/if}
 		{/each}
 	</div>
-	{#if isDestiny}
+	{#if isDestinyShown}
 		<div
 			bind:this={destinyCaptureArea}
 			class="flex flex-col gap-3 {destinyExportWidth > 0 ? 'm-0! rounded-xl p-4' : 'mt-8'}"
@@ -882,7 +940,7 @@
 							>
 								{#if pickedId}
 									<img
-										src="{base}/images/svt/{classFolder}/{pickedId}.png"
+										src={svtImageSrc(pickedId)}
 										alt="SVT {pickedId}"
 										class="absolute inset-0 h-full w-full object-cover"
 									/>
@@ -897,9 +955,9 @@
 									{/if}
 									<div class="pointer-events-none absolute inset-x-0 bottom-0 z-10 grid h-1/2 grid-cols-3">
 										<div class="flex h-full w-full items-end justify-center">
-											{#if grailTier(pickedState) > 0}
+											{#if grailTier(pickedState, svtRarityMap[pickedId]) > 0}
 												<img
-													src="{base}/images/grail{grailTier(pickedState)}.png"
+													src="{base}/images/grail{grailTier(pickedState, svtRarityMap[pickedId])}.png"
 													alt="grail"
 													class="w-full object-contain drop-shadow-md"
 												/>
@@ -978,7 +1036,7 @@
 				onclick={() => pickDestiny(id)}
 			>
 				<img
-					src="{base}/images/svt/{destinyPickClass}/{id}.png"
+					src={svtImageSrc(id)}
 					alt="SVT {id}"
 					class="h-full w-full object-cover"
 				/>
@@ -1009,7 +1067,7 @@
 					<div class="flex items-center gap-2 rounded-lg bg-gray-100 p-2 dark:bg-gray-700">
 						{#if classFolder}
 							<img
-								src="{base}/images/svt/{classFolder}/{item.id}.png"
+								src={svtImageSrc(item.id)}
 								alt="SVT {item.id}"
 								class="h-10 w-10 shrink-0 rounded-md object-cover"
 							/>
@@ -1027,7 +1085,7 @@
 										{#if part.key === 'svt'}
 											{#each item.by as otherId (otherId)}
 												<img
-													src="{base}/images/svt/{svtClassMap[otherId]}/{otherId}.png"
+													src={svtImageSrc(otherId)}
 													alt="SVT {otherId}"
 													class="mx-0.5 inline-block h-6 w-6 rounded object-cover align-middle"
 												/>

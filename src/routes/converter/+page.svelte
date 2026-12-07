@@ -113,7 +113,7 @@
 			}
 		} catch (err) {
 			console.error('convertUrl:', err);
-			// 링크를 해독했다면 그 뒤의 실패는 데이터 불러오기·변환 문제
+			// 링크를 해독했다면 그 뒤의 실패는 데이터 불러오기, 변환 문제
 			errorText = decodedData ? t.errorLoad : t.error1;
 			decodedData = null;
 		} finally {

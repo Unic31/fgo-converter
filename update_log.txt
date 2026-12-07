@@ -65,3 +65,4 @@ NEW SVT - id:901900, no: 438, name: 메타트론・잔느, class: ruler
 svtList.js 업데이트 완료: 08_ruler 배열에 438 추가
 NEW SVT - id:705100, no: 440, name: 릴리스, class: berserker
 svtList.js 업데이트 완료: 07_berserker 배열에 440 추가총 2건 업데이트 완료.
+2026.11.16-14:15 - [4성 목록] svtList4.js 갱신 (KR 177, JP 195, NA 175)

@@ -103,7 +103,7 @@ export async function fetchSvtDetails(svtList) {
 			})
 		);
 
-		// 보구를 쓰면 변신하는 서번트(아오코, 지킬)는 변신 후의 스킬·보구를 미리 받아둠
+		// 보구를 쓰면 변신하는 서번트(아오코, 지킬)는 변신 후의 스킬, 보구를 미리 받아둠
 		let npForm = null;
 		const formId = activeNP?.functions.find((f) => f.funcType === 'transformServant')?.svals[0]
 			.Value;
