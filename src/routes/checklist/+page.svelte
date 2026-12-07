@@ -73,7 +73,7 @@
 	let isFourStarShown = $derived(hasRarityOption && rarityMode !== '5');
 	// 데스티니 칸 저장 버튼: 옵션이 켜져 있어도 4성만 볼 때는 숨긴다(켜짐 설정값은 그대로 유지)
 	let isDestinyShown = $derived(isDestiny && isFiveStarShown);
-	// 화면에 그릴 줄 목록 [{ key, group, rarity, ids }]: 클래스 순서대로, 클래스마다 5성 줄 → 4성 줄
+	// 화면에 그릴 줄 목록 [{ key, group, ids5, ids4 }]: 클래스마다 한 줄(그 안에 5성 → 4성)
 	let listRows = $derived.by(() => {
 		const lists5 = isFiveStarShown ? serverServantIds[currentServer] : {};
 		const lists4 = isFourStarShown ? svt4Ids[currentServer] : {};
@@ -84,10 +84,12 @@
 			const state = svtStates.get(id);
 			return state?.npLv >= 1 && (Boolean(state.isGrand) || grailTier(state, 4) >= 100);
 		};
-		return groups.flatMap((group) => [
-			{ key: `${group}-5`, group, rarity: 5, ids: lists5[group] ?? [] },
-			{ key: `${group}-4`, group, rarity: 4, ids: (lists4[group] ?? []).filter(isFourStarKept) }
-		]);
+		return groups.map((group) => ({
+			key: group,
+			group,
+			ids5: lists5[group] ?? [],
+			ids4: (lists4[group] ?? []).filter(isFourStarKept)
+		}));
 	});
 	let fileInput; // json file input
 	const defaultAccounts = {
@@ -100,17 +102,24 @@
 	let currentId = $state('accountA');
 	let svtStates = new SvelteMap();
 	let filterMode = $state('all');
-	// 출력 옵션(보유/미보유)을 적용한 줄 목록. 빈 줄은 그릴 때 건너뛴다
+	// 출력 옵션(보유/미보유)을 적용한 줄 목록 [{ key, group, ids, gapIndex }]. 빈 줄은 그릴 때 건너뛴다.
+	// ids 는 5성 → 4성 순서이고, 둘 다 있으면 첫 4성 앞(gapIndex)에 빈 칸 하나를 둔다(없으면 -1)
 	let filteredRows = $derived.by(() => {
 		const isShownByFilter = (id) => {
 			if (filterMode === 'all') return true;
 			const isOwned = svtStates.get(id)?.npLv >= 1;
 			return filterMode === 'owned' ? isOwned : !isOwned;
 		};
-		const rows = listRows.map((row) => ({ ...row, ids: row.ids.filter(isShownByFilter) }));
-		// 클래스 아이콘은 클래스마다 하나: 같은 클래스의 5성 줄이 보이면 4성 줄은 아이콘 자리를 비운다
-		const groupsWithFiveStarRow = new Set(rows.filter((row) => row.rarity === 5 && row.ids.length > 0).map((row) => row.group));
-		return rows.map((row) => ({ ...row, hasClassIcon: row.rarity === 5 || !groupsWithFiveStarRow.has(row.group) }));
+		return listRows.map((row) => {
+			const ids5 = row.ids5.filter(isShownByFilter);
+			const ids4 = row.ids4.filter(isShownByFilter);
+			return {
+				key: row.key,
+				group: row.group,
+				ids: [...ids5, ...ids4],
+				gapIndex: ids5.length > 0 && ids4.length > 0 ? ids5.length : -1
+			};
+		});
 	});
 	const grandBorderColor = '#0087f5';
 	let iconSize = $state('m');
@@ -127,7 +136,7 @@
 
 		const uniqueIds = new Set();
 		for (const row of listRows) {
-			for (const id of row.ids) {
+			for (const id of [...row.ids5, ...row.ids4]) {
 				uniqueIds.add(id);
 			}
 		}
@@ -198,7 +207,8 @@
 		isLoading = true;
 
 		// 캡처에 필요한 픽셀 너비 계산
-		const rowSlotCounts = filteredRows.map((row) => row.ids.length);
+		// 5성과 4성 사이 빈 칸도 한 칸으로 센다
+		const rowSlotCounts = filteredRows.map((row) => row.ids.length + (row.gapIndex >= 0 ? 1 : 0));
 		const maxServantsCount = rowSlotCounts.length > 0 ? Math.max(...rowSlotCounts) : 0;
 
 		let iconPx = 56;
@@ -805,18 +815,17 @@
 		{#each filteredRows as row (row.key)}
 			{#if row.ids.length > 0}
 				<div class="flex flex-wrap gap-2">
-					{#if row.hasClassIcon}
-						<img
-							src="{base}/images/class/{getClassImageName(currentServer, row.group)}.png"
-							alt={row.group}
-							class="{iconClass} object-contain transition-all duration-300"
-						/>
-					{:else}
-						<!-- 같은 클래스 5성 줄 아래의 4성 줄: 클래스 아이콘 자리는 비워 둔다 -->
-						<div class="{iconClass} shrink-0"></div>
-					{/if}
-					{#each row.ids as id (id)}
+					<img
+						src="{base}/images/class/{getClassImageName(currentServer, row.group)}.png"
+						alt={row.group}
+						class="{iconClass} object-contain transition-all duration-300"
+					/>
+					{#each row.ids as id, index (id)}
 						{@const classFolder = svtClassMap[id]}
+						{#if index === row.gapIndex}
+							<!-- 5성과 4성 사이 빈 칸 하나 -->
+							<div class="{iconClass} shrink-0"></div>
+						{/if}
 						{#if classFolder}
 							<div
 								class="relative {iconClass} {isDlTicketBorder && dlTicketIdSet.has(id)
