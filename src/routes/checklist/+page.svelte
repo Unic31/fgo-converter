@@ -1,5 +1,6 @@
 <script>
 	import { globalState } from '$lib/globalState.svelte.js';
+	import Bansi from '$lib/components/bansi.svelte';
 	import { onMount } from 'svelte';
 	import { base } from '$app/paths';
 	import { i18n } from '$lib/i18n.js';
@@ -659,22 +660,7 @@
 		</button>
 	</div>
 
-	<div
-		class="col-start-2 row-start-1 max-h-30 min-h-20 max-w-30 min-w-20 cursor-pointer self-end transition-transform hover:scale-105 active:scale-90 md:row-span-2 md:self-end"
-		onclick={() => globalState.toggleDarkMode()}
-	>
-		<img
-			src="{base}/images/etc/bansi1_no_bg.png"
-			alt="Bansi Light Mode"
-			class="block h-full w-full object-contain dark:hidden"
-		/>
-
-		<img
-			src="{base}/images/etc/bansi3_no_bg.png"
-			alt="Bansi Dark Mode"
-			class="hidden h-full w-full object-contain dark:block"
-		/>
-	</div>
+	<Bansi />
 </div>
 <div class="my-div flex flex-col gap-2">
 	<div class="grid grid-cols-[repeat(auto-fill,minmax(max(160px,calc((100%_-_24px)/4)),1fr))] gap-2">

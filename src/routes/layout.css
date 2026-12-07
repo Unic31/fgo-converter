@@ -1,5 +1,17 @@
 @import 'tailwindcss';
 @custom-variant dark (&:where(.dark, .dark *));
+/* light/dark 전환: 시간은 여기 한 곳에서 정한다(globalState.toggleDarkMode) */
+::view-transition-old(root),
+::view-transition-new(root) {
+	animation-duration: 300ms;
+}
+/* 전환 중에도 클릭이 통하게 */
+::view-transition {
+	pointer-events: none;
+}
+.theme-switching * {
+	transition: none !important;
+}
 .custom-scrollbar::-webkit-scrollbar {
 	height: 6px;
 	width: 6px;
