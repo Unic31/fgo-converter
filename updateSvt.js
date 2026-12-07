@@ -43,7 +43,7 @@ function getTodayString() {
 }
 
 // 목록 파일의 서버 블록 안 클래스 배열(listKey)에 새로운 번호를 안전하게 끼워넣는 함수
-// 반환: { added: 추가했으면 true, message: 실패 사유(성공·중복이면 '') }
+// 반환: { added: 추가했으면 true, message: 실패 사유(성공, 중복이면 '') }
 function appendIdToFile(listPath, server, listKey, collectionNo) {
     const fileName = path.basename(listPath);
 

@@ -11,7 +11,7 @@
 	};
 	// i18n 문구의 {키} 자리를 값으로 채운다
 	const fmt = (str, vars) => str.replace(/\{(\w+)\}/g, (m, k) => vars[k] ?? m);
-	// 문구를 {키} 기준으로 텍스트/자리표시 조각으로 나눈다(링크·아이콘을 끼워 넣을 때 사용)
+	// 문구를 {키} 기준으로 텍스트/자리표시 조각으로 나눈다(링크, 아이콘을 끼워 넣을 때 사용)
 	const splitTpl = (str) =>
 		str.split(/(\{\w+\})/).map((part) => {
 			const m = part.match(/^\{(\w+)\}$/);
@@ -64,7 +64,8 @@
 	let showGuide1 = $state(false);
 	let showGuide2 = $state(false);
 	let currentServer = $state('KR');
-	// 등급 옵션: '5' | '4' | 'all'. 서버 목록(KR/JP/NA)에만 적용하고, 1억DL 확정가챠는 5성 전용
+	// 등급 옵션: '5' | '4' | '5+4grandGrail'(5성 + 관위, 성배 Lv100 이상 4성) | 'all'.
+	// 서버 목록(KR/JP/NA)에만 적용하고, 1억DL 확정가챠는 5성 전용
 	let rarityMode = $state('5');
 	let hasRarityOption = $derived(Boolean(svt4Ids[currentServer]));
 	// 지금 화면에 5성 / 4성이 나오는지. 5성 전용 옵션(1억DL 테두리, 데스티니)은 5성이 나올 때만 보인다
@@ -77,9 +78,15 @@
 		const lists5 = isFiveStarShown ? serverServantIds[currentServer] : {};
 		const lists4 = isFourStarShown ? svt4Ids[currentServer] : {};
 		const groups = [...new Set([...Object.keys(lists5), ...Object.keys(lists4)])];
+		// '5+4grandGrail'이면 4성은 보유 중이면서 관위이거나 성배 Lv100 이상(4성은 성배 7개 이상)인 서번트만
+		const isFourStarKept = (id) => {
+			if (rarityMode !== '5+4grandGrail') return true;
+			const state = svtStates.get(id);
+			return state?.npLv >= 1 && (Boolean(state.isGrand) || grailTier(state, 4) >= 100);
+		};
 		return groups.flatMap((group) => [
 			{ key: `${group}-5`, group, rarity: 5, ids: lists5[group] ?? [] },
-			{ key: `${group}-4`, group, rarity: 4, ids: lists4[group] ?? [] }
+			{ key: `${group}-4`, group, rarity: 4, ids: (lists4[group] ?? []).filter(isFourStarKept) }
 		]);
 	});
 	let fileInput; // json file input
@@ -329,7 +336,7 @@
 			} else {
 				const items = findImportConflicts(parsed);
 				if (items.length > 0) {
-					// 보구 하락·관위 해제가 있으면 항목별로 고르게 한다(기본값은 기존 유지)
+					// 보구 하락, 관위 해제가 있으면 항목별로 고르게 한다(기본값은 기존 유지)
 					importPending = { parsed, items };
 					isImportConflictModal = true;
 				} else {
@@ -574,7 +581,7 @@
 			const savedServer =
 				parsedSettings.currentServer === 'svt5' ? 'dlTicket' : parsedSettings.currentServer;
 			if (serverServantIds[savedServer]) currentServer = savedServer;
-			if (['5', '4', 'all'].includes(parsedSettings.rarityMode)) rarityMode = parsedSettings.rarityMode;
+			if (['5', '4', '5+4grandGrail', 'all'].includes(parsedSettings.rarityMode)) rarityMode = parsedSettings.rarityMode;
 			if (parsedSettings.filterMode) filterMode = parsedSettings.filterMode;
 			if (parsedSettings.iconSize) iconSize = parsedSettings.iconSize;
 			if (parsedSettings.leftClickMode) leftClickMode = parsedSettings.leftClickMode;
@@ -683,7 +690,7 @@
 		</label>
 		<label class="option-label">
 			<span class="option-title"> {t.listOption10} </span>
-			<!-- 1억DL·확정가챠는 5성 전용이라 ★5로 고정해서 보여준다 -->
+			<!-- 1억DL, 확정가챠는 5성 전용이라 ★5로 고정해서 보여준다 -->
 			<select
 				value={hasRarityOption ? rarityMode : '5'}
 				onchange={(e) => (rarityMode = e.currentTarget.value)}
@@ -692,6 +699,7 @@
 			>
 				<option value="5">★5</option>
 				<option value="4">★4</option>
+				<option value="5+4grandGrail">{t.listOption10grandGrail}</option>
 				<option value="all">{t.listOption3a}</option>
 			</select>
 		</label>
