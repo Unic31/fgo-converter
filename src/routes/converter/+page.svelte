@@ -87,6 +87,13 @@
 			return null;
 		}
 		const skill = await res.json();
+		// 부활을 먼저 주고 즉사시키는 스킬(캐훌린)은 되살아나서 자리에 남으므로 퇴장이 아님
+		const isRevived = skill.functions.some(
+			(f) =>
+				f.funcTargetType === 'self' &&
+				f.buffs?.some((b) => b.type === 'guts' || b.type === 'gutsRatio')
+		);
+		if (isRevived) return null;
 		let result = null;
 		const nextSkillIds = [...(skill.script?.additionalSkillId ?? [])];
 		for (const func of skill.functions) {
