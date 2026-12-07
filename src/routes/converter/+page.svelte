@@ -1,11 +1,12 @@
 <script>
 	import { browser, dev } from '$app/environment';
 	import pako from 'pako';
-	import { onMount } from 'svelte';
 	import { base } from '$app/paths';
 	import { globalState } from '$lib/globalState.svelte.js';
 	import { i18n } from '$lib/i18n.js';
 	import { devUrls } from '$lib/devUrls.js';
+	import { fetchSvtDetails, fetchMcDetails, fetchWaveCount } from '$lib/converter/atlasApi.js';
+	import { convertToFga } from '$lib/converter/convert.js';
 	let t = $derived(i18n[globalState.language] || i18n['KR']);
 	import Modal from '$lib/components/modal.svelte';
 
@@ -49,19 +50,13 @@
 	}
 	let svtData = $state([]);
 	let mcData = $state(null);
-	let isError = $state(false);
+	let errorText = $state('');
 	let isWarningsModal = $state(false);
 	let isManualModal = $state(false);
-	let emptySvtList = ['Jeanne', 'Tomoe', 'Meltryllis', 'Mari', 'Tenochtitlan', 'Ereshkigal'];
+	const emptySvtList = ['Jeanne', 'Tomoe', 'Meltryllis', 'Mari', 'Tenochtitlan', 'Ereshkigal'];
 	let showGuide1 = $state(false);
 	let showGuide2 = $state(false);
 
-	const svtSkillMap = [
-		['a', 'b', 'c'],
-		['d', 'e', 'f'],
-		['g', 'h', 'i']
-	];
-	const masterSkill = ['j', 'k', 'l'];
 	$effect(() => {
 		if (browser) {
 			if (isManualModal || isWarningsModal) {
@@ -74,83 +69,7 @@
 		}
 	});
 
-	// TO DO
-
-	async function fetchSvtDetails(svtList) {
-		if (!svtList) return [];
-		const svtPromises = svtList.map(async (svt) => {
-			// 빈 자리(null)는 그대로 null 반환
-			if (!svt || !svt.svtId) return null;
-
-			try {
-				const res = await fetch(`https://api.atlasacademy.io/nice/JP/svt/${svt.svtId}`);
-				const data = await res.json();
-
-				let ceData = null;
-				// 예장은 있는 경우에만
-				if (svt.ceId) {
-					const ceRes = await fetch(`https://api.atlasacademy.io/nice/JP/equip/${svt.ceId}`);
-					ceData = await ceRes.json();
-				}
-
-				// 서번트가 사용하는 보구, 스킬
-				const activeNP = data.noblePhantasms?.find((np) => np.id === svt.tdId) || null;
-				const activeSkills = svt.skillIds
-					? svt.skillIds.map((skillId) => {
-							return data.skills?.find((s) => s.id === skillId) || null;
-						})
-					: [];
-
-				let svtImg;
-				if (svt.limitCount <= 4) {
-					svtImg = data.extraAssets?.faces?.ascension?.[Math.max(1, svt.limitCount)] || '';
-				} else {
-					svtImg = data.extraAssets?.faces?.costume?.[svt.limitCount] || '';
-				}
-
-				return {
-					...svt,
-					details: data,
-					ceDetails: ceData,
-					activeNP,
-					activeSkills,
-					svtImg
-				};
-			} catch (err) {
-				console.error(`서번트(ID: ${svt.svtId}) 로드 실패:`, err);
-				return { ...svt, details: null, ceDetails: null, activeNP: null, activeSkills: null };
-			}
-		});
-		return await Promise.all(svtPromises);
-	}
-
-	async function fetchMCDetails(mcId) {
-		if (!mcId) return null;
-		try {
-			const res = await fetch(`https://api.atlasacademy.io/nice/JP/MC/${mcId}`);
-			return await res.json();
-		} catch (err) {
-			console.error(`마스터 예장(ID: ${mcId}) 로드 실패:`, err);
-			return null;
-		}
-	}
-
-	async function fetchWaveCount(quest) {
-		if (!quest?.id) return null;
-		try {
-			const res = await fetch(
-				`https://api.atlasacademy.io/nice/JP/quest/${quest.id}/${quest.phase ?? 1}`
-			);
-			if (!res.ok) return null;
-			const data = await res.json();
-			return Array.isArray(data.stages) && data.stages.length > 0 ? data.stages.length : null;
-		} catch (err) {
-			console.warn('퀘스트 웨이브 수 조회 실패(무시됨):', err);
-			return null;
-		}
-	}
-
-	async function fncConvertBtn() {
+	async function convertUrl() {
 		try {
 			waveCount = null;
 			decodedData = null;
@@ -158,410 +77,48 @@
 			svtData = [];
 			mcData = null;
 			isLoading = true;
-			isError = false;
+			errorText = '';
 
 			const urlObj = new URL(url.trim());
-			let dataParam = urlObj.searchParams.get('data');
+			const dataParam = urlObj.searchParams.get('data');
 
 			// url에 data 없으면
 			if (!dataParam) {
-				isError = true;
+				errorText = t.error1;
 				return;
 			}
 
-			if (dataParam.startsWith('G') || dataParam.startsWith('D') || dataParam.startsWith('Z')) {
-				dataParam = dataParam.substring(1);
-			}
-			let base64 = dataParam.replace(/-/g, '+').replace(/_/g, '/');
-			while (base64.length % 4 !== 0) {
-				base64 += '=';
-			}
+			// 맨 앞의 압축 방식 표시 글자(G, D, Z)를 떼고, URL용 base64를 원래 문자로 되돌림
+			const base64 = dataParam
+				.replace(/^[GDZ]/, '')
+				.replace(/-/g, '+')
+				.replace(/_/g, '/');
+			const bytes = Uint8Array.from(atob(base64), (char) => char.charCodeAt(0));
+			decodedData = JSON.parse(pako.inflate(bytes, { to: 'string' }));
 
-			const binaryString = atob(base64);
-			const len = binaryString.length;
-			const bytes = new Uint8Array(len);
-			for (let i = 0; i < len; i++) {
-				bytes[i] = binaryString.charCodeAt(i);
+			const mcId = decodedData.team?.mysticCode?.mysticCodeId;
+			[mcData, svtData, waveCount] = await Promise.all([
+				fetchMcDetails(mcId),
+				fetchSvtDetails([...decodedData.team.onFieldSvts, ...decodedData.team.backupSvts]),
+				fetchWaveCount(decodedData.quest)
+			]);
+			if (decodedData.actions.length <= 0) alert(t.noBattleData);
+			fgaCommand = convertToFga(decodedData.actions, decodedData.delegate, svtData, mcData);
+			if (!dev) {
+				fetch('https://fgo.uenic31.workers.dev/api/count', {
+					method: 'POST'
+				}).catch((err) => {
+					console.warn('카운트 API 호출 실패(무시됨):', err);
+				});
 			}
-			const decompressed = pako.inflate(bytes);
-			const jsonString = new TextDecoder().decode(new Uint8Array(decompressed));
-			decodedData = JSON.parse(jsonString);
-
-			if (decodedData.team?.mysticCode?.mysticCodeId) {
-				mcData = await fetchMCDetails(decodedData.team.mysticCode.mysticCodeId);
-			}
-
-			// 서번트 api
-			const team = [
-				...decodedData.team.onFieldSvts, // [0, 1, 2]
-				...decodedData.team.backupSvts // [3, 4, 5]
-			];
-			svtData = await fetchSvtDetails(team);
-			waveCount = await fetchWaveCount(decodedData.quest);
-			fgaCommand = fncConvert(decodedData.actions, decodedData.delegate);
-			// if (!dev) {
-			fetch('https://fgo.uenic31.workers.dev/api/count', {
-				method: 'POST'
-			}).catch((err) => {
-				console.warn('카운트 API 호출 실패(무시됨):', err);
-			});
-			// }
 		} catch (err) {
-			console.error('fncConvertBtn:', err);
-			isError = true;
+			console.error('convertUrl:', err);
+			// 링크를 해독했다면 그 뒤의 실패는 데이터 불러오기·변환 문제
+			errorText = decodedData ? t.errorLoad : t.error1;
 			decodedData = null;
 		} finally {
 			isLoading = false;
 		}
-	}
-
-	function fncConvert(actions, delegate) {
-		if (actions.length <= 0) {
-			alert(t.noBattleData);
-			return '';
-		}
-		let command = '';
-		let delayedActions = [];
-		// 던전마다 몹 배치가 다르므로 시작 몹 타겟은 설정하지 않음. 스킬 쓸때만 타겟이 적이면 그것만 계산
-		let currentEnemyTarget = null;
-		// 서번트 교체가 있었을경우 해당 위치 미리 저장
-		let swapList = delegate?.replaceMemberIndexes ? [...delegate.replaceMemberIndexes] : [];
-		// 스킬에 선택 옵션이 있을 경우
-		let skillSelectList = delegate?.skillActSelectSelections
-			? [...delegate.skillActSelectSelections]
-			: [];
-		let tdTypeChangeList = delegate?.tdTypeChanges ? [...delegate.tdTypeChanges] : [];
-		let frontSvtList = [svtData[0], svtData[1], svtData[2]];
-		let backSvtList = [svtData[3], svtData[4], svtData[5]];
-
-		const replaceSvt = (fieldIdx, isRetreat = false) => {
-			const retreatingSvt = isRetreat ? frontSvtList[fieldIdx] : null;
-			const nextIdx = backSvtList.findIndex((b) => b !== null && b !== undefined);
-
-			if (nextIdx !== -1) {
-				frontSvtList[fieldIdx] = backSvtList[nextIdx];
-				backSvtList[nextIdx] = null;
-			} else {
-				frontSvtList[fieldIdx] = null;
-			}
-
-			let newBackList = backSvtList.filter((b) => b !== null && b !== undefined);
-			if (isRetreat) newBackList.push(retreatingSvt);
-			while (newBackList.length < 3) newBackList.push(null);
-			backSvtList = newBackList;
-		};
-
-		// 일반적인 경우 functions에 funcTargetType이 'ptOne'인 항목이 있지만,
-		// "선택한 대상이 자신이냐 아니냐에 따라 효과가 갈라지는" 분기형 스킬(예: 605300 2스킬)은
-		// 최상위 skill.functions가 비어있고, 실제 효과는 script.condBranchSkillInfo가 가리키는
-		// 분기 스킬(970921/970922 등)에 들어있다. 이런 분기 구조 자체가 이미 대상 선택이 필요하다는
-		// 뜻이므로 함께 확인한다.
-		const isPtOneTargetingSkill = (skillObj) => {
-			if (!skillObj) return false;
-			if (skillObj.functions?.some((f) => f.funcTargetType === 'ptOne')) return true;
-			if (skillObj.script?.condBranchSkillInfo?.length > 0) return true;
-			return false;
-		};
-
-		actions.forEach((action) => {
-			let enemyTargetCmd = '';
-			if (action.type === 'skill') {
-				// 타겟검사
-				let needsEnemyTarget = false;
-				if (action.svt === undefined && mcData) {
-					const skillData = mcData.skills[action.skill];
-					needsEnemyTarget = skillData?.functions?.some((f) => f.funcTargetType === 'enemy');
-				} else {
-					const svtInfo = frontSvtList[action.svt];
-					if (svtInfo?.details?.skills && svtInfo?.activeSkills) {
-						const latestSkill = svtInfo.activeSkills[action.skill];
-						needsEnemyTarget = latestSkill?.functions?.some((f) => f.funcTargetType === 'enemy');
-					}
-				}
-				// 타겟이 있거나 타겟 바꼈으면 커맨드 추가
-				if (
-					needsEnemyTarget &&
-					action.options?.enemyTarget !== undefined &&
-					action.options.enemyTarget !== currentEnemyTarget
-				) {
-					currentEnemyTarget = action.options.enemyTarget;
-					enemyTargetCmd = `t${3 - currentEnemyTarget}`;
-				}
-
-				// 스킬커맨드생성
-				let skillActionCmd = '';
-				if (action.svt === undefined && mcData) {
-					// 마스터 스킬
-					const skillData = mcData.skills[action.skill];
-					const isOrderChange = skillData.functions.some((f) => f.funcType === 'replaceMember');
-					const isTargeting = isPtOneTargetingSkill(skillData);
-
-					if (isOrderChange && swapList.length > 0) {
-						const swap = swapList.shift();
-						const fieldIdx = swap[0];
-						const backupIdx = swap[1];
-
-						let relativeBackupIdx = 0;
-						for (let i = 0; i <= backupIdx; i++) {
-							if (backSvtList[i] !== null && backSvtList[i] !== undefined) {
-								relativeBackupIdx++;
-							}
-						}
-
-						skillActionCmd += `x${fieldIdx + 1}${relativeBackupIdx}`;
-
-						const temp = frontSvtList[fieldIdx];
-						frontSvtList[fieldIdx] = backSvtList[backupIdx];
-						backSvtList[backupIdx] = temp;
-					} else {
-						skillActionCmd += masterSkill[action.skill];
-						if (isTargeting && action.options?.playerTarget !== undefined) {
-							skillActionCmd += action.options.playerTarget + 1;
-						}
-					}
-				} else {
-					// 서번트 스킬
-					const svtInfo = frontSvtList[action.svt];
-					if (svtInfo?.details?.skills) {
-						const latestSkill = svtInfo.activeSkills[action.skill];
-						const isTargeting = isPtOneTargetingSkill(latestSkill);
-
-						// 하베트롯(404200) 3스킬 -> 턴 종료 시 자폭
-						if (svtInfo.svtId === 404200 && action.skill === 2) {
-							delayedActions.push({ type: 'death', svtIdx: action.svt });
-						}
-						// 종토리(1102200) 3스킬 -> 턴 종료 시 자폭
-						else if (svtInfo.svtId === 1102200 && action.skill === 2) {
-							delayedActions.push({ type: 'death', svtIdx: action.svt });
-						}
-						// 만붕이(403900) 2스킬 -> 턴 종료 시 자폭
-						else if (svtInfo.svtId === 403900 && action.skill === 1) {
-							delayedActions.push({ type: 'death', svtIdx: action.svt });
-						}
-						// 수영복 클로에(1101600) 2스킬 -> 턴 종료 시 후퇴
-						else if (svtInfo.svtId === 1101600 && action.skill === 1) {
-							delayedActions.push({ type: 'retreat', svtIdx: action.svt });
-						}
-						// 앙리마유(1100100) 3스킬 -> 5턴 즉사 타이머 부여
-						else if (svtInfo.svtId === 1100100 && action.skill === 2) {
-							svtInfo.deathTimer = 5;
-						}
-						// 아스칼리포스(1002200) 3스킬 -> 대상에게 3턴 뒤 즉사 타이머 부여
-						else if (svtInfo.svtId === 1002200 && action.skill === 2) {
-							const targetIdx = action.options?.playerTarget;
-							if (targetIdx !== undefined && frontSvtList[targetIdx]) {
-								frontSvtList[targetIdx].deathTimer = 3;
-							}
-						}
-
-						let skillCmd = svtSkillMap[action.svt][action.skill];
-						let optionCmd = '';
-						let targetCmd =
-							isTargeting && action.options?.playerTarget !== undefined
-								? (action.options.playerTarget + 1).toString()
-								: '';
-
-						if (latestSkill?.script?.SelectAddInfo) {
-							const optionCount = latestSkill.script.SelectAddInfo[0]?.btn?.length || 0;
-							if (optionCount > 0) {
-								const choiceIdx = skillSelectList.shift();
-								if (choiceIdx !== undefined) {
-									const options = [];
-									const alphabet = ['A', 'B', 'C', 'D', 'E'];
-									for (let i = 0; i < optionCount; i++) {
-										options.push(`[Ch${optionCount}${alphabet[i]}]`);
-									}
-									optionCmd = options[choiceIdx] || '';
-
-									// 수영복 시키 2스
-									if (svtInfo.svtId === 2301100 && action.skill === 1) {
-										if (choiceIdx === 0) {
-											svtInfo.activeNP = { ...svtInfo.activeNP, effectFlags: ['attackEnemyAll'] };
-										} else {
-											svtInfo.activeNP = { ...svtInfo.activeNP, effectFlags: ['attackEnemyOne'] };
-										}
-									}
-									// UDK 바게스트 3스
-									else if (svtInfo.svtId === 204900 && action.skill === 2) {
-										if (choiceIdx === 0) {
-											svtInfo.activeNP = { ...svtInfo.activeNP, effectFlags: ['attackEnemyAll'] };
-										} else {
-											svtInfo.activeNP = { ...svtInfo.activeNP, effectFlags: ['attackEnemyOne'] };
-										}
-									}
-								}
-							}
-						}
-
-						// 어린슈 2스킬은 선택 타입에 따라 타깃지정하는방식
-						if (svtInfo.svtId === 1100900 && action.skill === 1) {
-							const changeType = tdTypeChangeList.shift();
-							if (changeType !== undefined) {
-								// 1: Arts -> 2, 2: Buster -> 3, 3: Quick -> 1
-								const typeMap = { 1: '2', 2: '3', 3: '1' };
-								targetCmd = typeMap[changeType] || '';
-							}
-						}
-						// 에미야 3스킬 보구 색상 변경
-						else if (svtInfo.svtId === 200100 && action.skill === 2) {
-							const changeType = tdTypeChangeList.shift();
-							if (changeType !== undefined) {
-								// 1: Arts -> 7, 2: Buster -> 8
-								// 타깃선택 스킬은 아니지만 옵션 붙이는 용도로 targetCmd 변수 사용
-								const typeMap = { 1: '7', 2: '8' };
-								targetCmd = typeMap[changeType] || '';
-							}
-						}
-						// BB두바이 3스킬 보구 타입 변경
-						else if (svtInfo.svtId === 2300600 && action.skill === 2) {
-							const changeType = tdTypeChangeList.shift();
-							if (changeType !== undefined) {
-								// 1: CCC(광역보구) -> 7, 2: GGG(버프보구) -> 8
-								// 타깃선택 스킬은 아니지만 옵션 붙이는 용도로 targetCmd 변수 사용
-								const typeMap = { 1: '7', 2: '8' };
-								targetCmd = typeMap[changeType] || '';
-								if (targetCmd == 7) {
-									svtInfo.activeNP = { ...svtInfo.activeNP, effectFlags: ['attackEnemyAll'] };
-								} else {
-									svtInfo.activeNP = { ...svtInfo.activeNP, effectFlags: ['support'] };
-								}
-							}
-						}
-						// 프톨레마이오스 3스킬 보구 타입 변신
-						else if (svtInfo.svtId === 205000 && action.skill === 2) {
-							if (svtInfo.activeNP?.effectFlags?.includes('attackEnemyOne')) {
-								svtInfo.activeNP = { ...svtInfo.activeNP, effectFlags: ['attackEnemyAll'] };
-							} else {
-								svtInfo.activeNP = { ...svtInfo.activeNP, effectFlags: ['attackEnemyOne'] };
-							}
-						}
-						// 멜루진 3스킬 보구 타입 변신 (단일 -> 광역 고정)
-						else if (svtInfo.svtId === 304800 && action.skill === 2) {
-							if (svtInfo.activeNP?.effectFlags?.includes('attackEnemyOne')) {
-								svtInfo.activeNP = { ...svtInfo.activeNP, effectFlags: ['attackEnemyAll'] };
-							}
-						}
-						if (optionCmd && targetCmd) {
-							skillActionCmd += `${skillCmd}(${optionCmd}${targetCmd})`;
-						} else {
-							skillActionCmd += skillCmd + optionCmd + targetCmd;
-						}
-					}
-				}
-				command += enemyTargetCmd + skillActionCmd;
-			} else if (action.type === 'attack') {
-				// 타겟검사
-				let needsEnemyTarget = false;
-				action.attacks.forEach((atk) => {
-					if (!atk.isTD) {
-						needsEnemyTarget = true;
-					} else {
-						const svtInfo = frontSvtList[atk.svt];
-						if (svtInfo?.activeNP?.effectFlags?.includes('attackEnemyOne')) {
-							needsEnemyTarget = true;
-						}
-					}
-				});
-				// 타겟이 있거나 타겟 바꼈으면 커맨드 추가
-				if (
-					needsEnemyTarget &&
-					action.options?.enemyTarget !== undefined &&
-					action.options.enemyTarget !== currentEnemyTarget
-				) {
-					currentEnemyTarget = action.options.enemyTarget;
-					enemyTargetCmd = `t${3 - currentEnemyTarget}`;
-				}
-
-				// 공격커맨드생성
-				let atkCnt = 0; // 보구 전 평타 횟수
-				let npCommand = ''; // 보구 커맨드 문자열
-				let isNyoboCnt = 0;
-				let attackActionCmd = '';
-
-				action.attacks.forEach((atk) => {
-					if (!atk.isTD) {
-						// 보구를 안 썼을 때만 평타 횟수 추가
-						if (npCommand === '') atkCnt++;
-					} else {
-						npCommand += atk.svt + 4;
-						const svtInfo = frontSvtList[atk.svt];
-						const currentNP = svtInfo?.activeNP;
-
-						// 자폭
-						if (
-							currentNP?.functions?.some(
-								(func) => func.funcType === 'forceInstantDeath' && func.funcTargetType === 'self'
-							)
-						) {
-							// 뇨보는 보구 두번 사용시 사망
-							if (svtInfo.id === '605200' && isNyoboCnt < 1) {
-								isNyoboCnt++;
-							} else {
-								atk.svt;
-								replaceSvt(atk.svt, false);
-							}
-						}
-						// 진궁으로 발사
-						else if (
-							currentNP?.functions?.some(
-								(func) =>
-									func.funcType === 'forceInstantDeath' &&
-									func.funcTargetType === 'ptSelfAnotherFirst'
-							)
-						) {
-							// 자신을 제외한 가장 왼쪽(0번부터) 서번트 희생
-							for (let i = 0; i < 3; i++) {
-								if (i !== atk.svt && frontSvtList[i] !== null) {
-									replaceSvt(atk.svt, false);
-									break;
-								}
-							}
-						}
-						// 후퇴
-						else if (
-							currentNP?.functions?.some(
-								(func) => func.funcType === 'moveToLastSubmember' && func.funcTargetType === 'self'
-							)
-						) {
-							replaceSvt(atk.svt, true);
-						}
-					}
-				});
-				if (atkCnt > 0 && atkCnt < 3) {
-					attackActionCmd += `n${atkCnt}`;
-				}
-				attackActionCmd += npCommand;
-				attackActionCmd += ',#,';
-				command += enemyTargetCmd + attackActionCmd;
-
-				// 턴 종료시(attack 후) 전열 서번트들의 deathTimer -1
-				frontSvtList.forEach((svt, idx) => {
-					if (svt && svt.deathTimer !== undefined) {
-						svt.deathTimer -= 1;
-						if (svt.deathTimer <= 0) {
-							delayedActions.push({ type: 'death', svtIdx: idx });
-							delete svt.deathTimer;
-						}
-					}
-				});
-
-				// 예약해둔 지연스킬 발동(자폭, 후퇴) 일괄 실행
-				if (delayedActions.length > 0) {
-					delayedActions.forEach((delAct) => {
-						if (delAct.type === 'death') {
-							replaceSvt(delAct.svtIdx, false);
-						} else if (delAct.type === 'retreat') {
-							replaceSvt(delAct.svtIdx, true);
-						}
-					});
-					delayedActions = [];
-				}
-			}
-		});
-		if (command.endsWith(',#,')) {
-			command = command.slice(0, -3);
-		}
-		return command;
 	}
 
 	function copyToClipboard(json) {
@@ -580,15 +137,6 @@
 				console.error('복사 실패:', err);
 			});
 	}
-
-	onMount(() => {
-		if (dev) {
-			url =
-				// 'https://link.chaldea.center/laplace/share?data=GH4sIADQdE2oA_91XzWojRxB-lz5XoH_nR7dIu8safIqcUzBLr6YtNZ4_z_QIhBEkh1yWvEIgh0BeIIe8U7zvkOqe0Uhe_8Cy60kIsjXuorqqvu-rKsm3pLDlvLN5RmapEEB0XR-OSQrkpjOtI7NbYr1FMhFzyoHUG90aMmNATGmK3VvdbsiMsHdUUvVOXmVZLGOyB1LVzlZl6wMUdr1xu8VG25LMXNMZIJlt9fvcvN6aEnNc6bxFY13Z0s27qyu8VXZ5DqS1RZdrZ761o1PI-h3avq97L8zljC58olIXWBq5--PHv3_76e7XPz_-_Mvdh98_fviLACl2rbOrRZWZUNJ4OkN0kgLJzdbkZBb50ss31uTZcuuwkB9uSbt13iuiklPvaQvrFlXnK8dje23z_CzzrilVSlFIadQ_YnxcDh7nW-_BKIQftLpsDMr86XwbWM3xkWJY7a7fVB2aqM-5qU8OK3PuS5g3Rl-PvKBxG-oxN52t2UG4nsf8ob_PQxFs29V11biLXe2pK6vSoHojZk5F-ilmeQ9zlCqhGERpwBylcfQAM-BrBBwijoBVX0jy3wEsKE2fV5mLJPFY8ZlKhM4RkHxGaJwrU2a9mUL_OumAPuPICO8rZfSEEn5KCR8oOQtjiWymDxjqZ6wnKAS6T9F4K39wZ0j9OE0YUjfZ0jWmXLuNKY-AFA2_iGlVFYUus36yvEPQ4_iWSEojnDf_VDzcyHXbziuM_Eo77WtcNxhhXpXZa1_20pOKy6Ncm6P2453lTacb07cZBwESFEQQQwJpEABbjwMTwCQwBSwCFgNLgKXAUUG8w1E_4BK4Ah4Bj4EnwFMQFAQDgSEFCAlCgYhAxCASECkgAMlAcpCYUYJUICOQMcgEZIpMALaF4qAEKCxIgYpAxaASUClEOCU4LxyhB6CLR7AcaFk67azfVMG436P9vV5dd_Wwm-6Te4myZSY3a9yOyCOe9GpYwrjFXK9k6FGUEvs9NFt_9i1-srHrXO9Mc6Gbtem9wtY9nNHXF14VflPhwW2w6k3lPzn8vO79OD2fjb1wthfFpJ1DDQgMf4yfESGIn5CAz7YXr4792lgUUedHA7r1oyW8qBNSzyfIRidtKzpZW93PNgWTbFIm2aRMssmYnE6v_9lCfXrV8cOqE0-uuuFbyLjp-PA16-TyN-OiHJyf3pOP3JafkfpzliyfdMmyryrHlzH6RWK-lBz_IkFftcxLn3iB6S7Cv6sh3f4fEaSFoYYPAAA%3D&questId=94137202&phase=1&enemyHash=1_0405_4fdd747';
-				'https://link.chaldea.center/laplace/share?data=GH4sIABq66moA_82XWW_bOBDHvwufpwBPHX6r3RYbIE_r7NPCKFiLtolQRyTKgBH4u--QkhUXiXukjbdIYpoUh__hbw47j6S01by3riCzXAggumlO05wDeehN58nskdiwIplIOcXlZqc7Q2YMiKlMefhLdzsyI-wzlVR9lpuiSGVKjkDqxtu66sIBpd3u_GGx07YiM9_2BkhhO_3FmY97U6HGRrsOF5vaVn7ebzZoVfXOAels2TvtzXs7bYqqf-PaP82wC7W80WUQqnRpTqblofN2vagLE12YZjd4G0mBOLM3Du9Bg6_VJ2tcsdx7VP73kXR7H7YlVHIattrS-kXdB1clOnVvnbspwtacKqUo5DQZhhSH1bjjdh92MArxdxX5mqoYluNq_MEHvpjUWJjd7iNfh0OO8trff6r74GpwZtecTdbmNvg2b42-nwjhIlriU_PQ24adQjhgcc_3B51Aoeubpm793aFBZGTTWvQWIznhkFSKb-NA_7lSDHAUEoHgKJPXE4mCfw6Rqq7MOQ-ONPLvABFZFjIDx1wGMCKn8geBjDhOjwYkg-bEhA--MnoGhZ9D4SOUm1jDNJXZM0ZDQQ6I4kFfQ5qs3DObUfplUHikboulb0219TtTDTGmoOj0h7da12Wpq2IozLAlxiS-ZJIGVnFM5DAqHo2c7rp5jcd_0F4HR7ctHjKvq-Jj8H0Z2GK7qbbmKQUmm-VDr1sTCQMHARIUJJBCBnmEzYBxYAKYBKaAJcBSYBmwHNMZONpwDCNwCVwBT4CnwDPgOQgKgoHAIwUICUKBSECkIDIQOeAFJAPJQaKiBKlAJiBTkBnIHGEAZofioAQodEiBSkCloDJQOSQUEgYJx6vHiy5euMsJy9Jrb0Ovi4vHI65_0ev7vhmb2xPf8LLC2BXGmS32U-SIM70e2za2QT-EM6YqxhPTPmbcMA_ldNbjG6cPpr3T7db4odRCnz7N0So4XpehfvGh36HXuzp81oSyPYaq-rYau4Iau5ra9wny16to7zHiBMY300daFAxFGd_Y7u7DU3W0FlNGu6cF3DZUsxg73pk1e401e5X26m0QXUgyfgU1-tbhv6DGrqp2DZLsaiSvdyd-1ezgb50dl1sRP7UDcbEdjF9Mpm7Ap14yGb-bWtG4-XIvecFa_oT0n9uI2G8Nx68R_aVgvlU4_kdAv9XNVRBeoNxd_Hc3yh3_Aw6paorGDwAA&questId=94137202&phase=1&enemyHash=1_0405_4fdd747';
-			// fncConvertBtn();
-		}
-	});
 </script>
 
 <svelte:head>
@@ -612,6 +160,42 @@
 		content="https://unic31.github.io/fgo-converter/images/etc/nunnos.png"
 	/>
 </svelte:head>
+
+{#snippet emptyBox(sizeClass)}
+	<div
+		class="{sizeClass} flex items-center justify-center rounded-xl border-2 border-dashed border-gray-200 text-lg text-gray-300 dark:border-gray-600 dark:text-gray-500"
+	>
+		Empty
+	</div>
+{/snippet}
+
+{#snippet jsonPanel(title, data, textColor)}
+	<div class="relative rounded-lg bg-gray-900 p-4">
+		<div class="mb-2 flex items-center justify-between">
+			<h3 class="text-sm font-bold text-gray-400">압축 해제된 {title} JSON 데이터</h3>
+			<button
+				onclick={() => copyToClipboard(data)}
+				class="rounded bg-gray-700 px-2 py-1 text-xs text-gray-200 transition-colors hover:bg-gray-600"
+			>
+				복사하기 📑
+			</button>
+		</div>
+
+		<div class="max-h-50 overflow-auto text-xs {textColor}">
+			<pre>{JSON.stringify(data, null, 2)}</pre>
+		</div>
+	</div>
+{/snippet}
+
+{#snippet guideButton(title, isOpen, onclick)}
+	<button
+		class="w-full cursor-pointer rounded bg-gray-100 p-2 text-left font-bold dark:bg-gray-700"
+		{onclick}
+	>
+		{title}
+		{isOpen ? '▲' : '▼'}
+	</button>
+{/snippet}
 
 <div class="grid w-full grid-cols-[1fr_auto] grid-rows-[1fr_auto] gap-x-3 gap-y-2">
 	<h1 class="col-start-1 row-start-1 flex">
@@ -662,15 +246,15 @@
 	</button>
 </div>
 <button
-	onclick={fncConvertBtn}
+	onclick={convertUrl}
 	class="w-full cursor-pointer rounded-lg bg-blue-600 py-3 font-bold text-white transition-colors hover:bg-blue-700 active:bg-blue-900 dark:bg-blue-500 dark:hover:bg-blue-600"
 >
 	{isLoading ? t.loading1 : t.loading2}
 </button>
 
-{#if isError}
+{#if errorText}
 	<div class="rounded-lg bg-red-200 p-3 text-red-600 dark:bg-red-900/30 dark:text-red-400">
-		{t.error1}
+		{errorText}
 	</div>
 {/if}
 <div class="custom-scrollbar flex w-full gap-2 overflow-x-auto pb-2">
@@ -682,11 +266,7 @@
 				class="h-full w-full rounded-lg object-cover"
 			/>
 		{:else if svtData.length > 0 && !mcData}
-			<div
-				class="flex h-full w-full items-center justify-center rounded-xl border-2 border-dashed border-gray-200 text-lg text-gray-300 dark:border-gray-600 dark:text-gray-500"
-			>
-				Empty
-			</div>
+			{@render emptyBox('h-full w-full')}
 		{:else if svtData.length > 0 && mcData}
 			<img
 				src={mcData?.extraAssets?.item?.female || mcData?.extraAssets?.item?.male}
@@ -737,23 +317,11 @@
 							{/if}
 						</div>
 					{:else}
-						<div
-							class="flex h-[28%] w-full shrink-0 items-center justify-center rounded-xl border-2 border-dashed border-gray-200 text-lg text-gray-300 dark:border-gray-600 dark:text-gray-500"
-						>
-							Empty
-						</div>
+						{@render emptyBox('h-[28%] w-full shrink-0')}
 					{/if}
 				{:else}
-					<div
-						class="mb-2 flex w-full flex-1 items-center justify-center rounded-xl border-2 border-dashed border-gray-200 text-lg text-gray-300 dark:border-gray-600 dark:text-gray-500"
-					>
-						Empty
-					</div>
-					<div
-						class="flex h-[28%] w-full shrink-0 items-center justify-center rounded-xl border-2 border-dashed border-gray-200 text-lg text-gray-300 dark:border-gray-600 dark:text-gray-500"
-					>
-						Empty
-					</div>
+					{@render emptyBox('mb-2 w-full flex-1')}
+					{@render emptyBox('h-[28%] w-full shrink-0')}
 				{/if}
 			</div>
 		{/each}
@@ -844,7 +412,7 @@
 							class="rounded bg-blue-600 px-3 py-1 text-xs font-bold text-white transition-colors hover:bg-blue-700 dark:bg-blue-500 dark:hover:bg-blue-600"
 							onclick={() => {
 								url = item.url;
-								fncConvertBtn();
+								convertUrl();
 							}}
 						>
 							변환
@@ -861,51 +429,9 @@
 		<div
 			class="flex cursor-pointer items-center rounded border border-gray-200 bg-white p-3 font-mono break-all text-gray-900 transition-colors dark:border-gray-700 dark:bg-gray-800 dark:text-gray-100"
 		></div>
-		<div class="relative rounded-lg bg-gray-900 p-4">
-			<div class="mb-2 flex items-center justify-between">
-				<h3 class="text-sm font-bold text-gray-400">압축 해제된 전체 JSON 데이터</h3>
-				<button
-					onclick={copyToClipboard(decodedData)}
-					class="rounded bg-gray-700 px-2 py-1 text-xs text-gray-200 transition-colors hover:bg-gray-600"
-				>
-					복사하기 📑
-				</button>
-			</div>
-
-			<div class="max-h-50 overflow-auto text-xs text-green-400">
-				<pre>{JSON.stringify(decodedData, null, 2)}</pre>
-			</div>
-		</div>
-		<div class="relative rounded-lg bg-gray-900 p-4">
-			<div class="mb-2 flex items-center justify-between">
-				<h3 class="text-sm font-bold text-gray-400">압축 해제된 DELEGATE JSON 데이터</h3>
-				<button
-					onclick={copyToClipboard(decodedData.delegate)}
-					class="rounded bg-gray-700 px-2 py-1 text-xs text-gray-200 transition-colors hover:bg-gray-600"
-				>
-					복사하기 📑
-				</button>
-			</div>
-
-			<div class="max-h-50 overflow-auto text-xs text-green-400">
-				<pre>{JSON.stringify(decodedData?.delegate, null, 2)}</pre>
-			</div>
-		</div>
-		<div class="relative rounded-lg bg-gray-900 p-4">
-			<div class="mb-2 flex items-center justify-between">
-				<h3 class="text-sm font-bold text-gray-400">압축 해제된 ACTIONS JSON 데이터</h3>
-				<button
-					onclick={copyToClipboard(decodedData.actions)}
-					class="rounded bg-gray-700 px-2 py-1 text-xs text-gray-200 transition-colors hover:bg-gray-600"
-				>
-					복사하기 📑
-				</button>
-			</div>
-
-			<div class="max-h-50 overflow-auto text-xs text-blue-400">
-				<pre>{JSON.stringify(decodedData?.actions, null, 2)}</pre>
-			</div>
-		</div>
+		{@render jsonPanel('전체', decodedData, 'text-green-400')}
+		{@render jsonPanel('DELEGATE', decodedData?.delegate, 'text-green-400')}
+		{@render jsonPanel('ACTIONS', decodedData?.actions, 'text-blue-400')}
 	</div>
 {/if}
 <div class="text-red-600 transition-colors dark:text-red-400">
@@ -932,13 +458,7 @@
 </Modal>
 <Modal bind:isModal={isManualModal} header={t.howtouse}>
 	<div class="flex flex-col gap-2">
-		<button
-			class="w-full cursor-pointer rounded bg-gray-100 p-2 text-left font-bold dark:bg-gray-700"
-			onclick={() => (showGuide1 = !showGuide1)}
-		>
-			{t.converterGuide.guide1}
-			{showGuide1 ? '▲' : '▼'}
-		</button>
+		{@render guideButton(t.converterGuide.guide1, showGuide1, () => (showGuide1 = !showGuide1))}
 
 		{#if showGuide1}
 			<div class="flex flex-col gap-1 rounded border border-gray-200 p-2 dark:border-gray-700">
@@ -952,13 +472,7 @@
 			</div>
 		{/if}
 
-		<button
-			class="w-full cursor-pointer rounded bg-gray-100 p-2 text-left font-bold dark:bg-gray-700"
-			onclick={() => (showGuide2 = !showGuide2)}
-		>
-			{t.converterGuide.guide2}
-			{showGuide2 ? '▲' : '▼'}
-		</button>
+		{@render guideButton(t.converterGuide.guide2, showGuide2, () => (showGuide2 = !showGuide2))}
 
 		{#if showGuide2}
 			<div class="flex flex-col gap-1 rounded border border-gray-200 p-2 dark:border-gray-700">
