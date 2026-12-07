@@ -170,6 +170,21 @@
 					})
 				);
 
+				// 보구를 쓰면 변신하는 서번트(아오코, 지킬)는 변신 후의 스킬·보구를 미리 받아둠
+				let npForm = null;
+				const formId = activeNP?.functions.find((f) => f.funcType === 'transformServant')?.svals[0]
+					.Value;
+				if (formId) {
+					const formRes = await fetch(`https://api.atlasacademy.io/nice/JP/svt/${formId}`);
+					const form = await formRes.json();
+					npForm = {
+						activeNP: form.noblePhantasms[0],
+						activeSkills: activeSkills.map(
+							(skill, i) => form.skills.find((sk) => sk.num === i + 1) ?? skill
+						)
+					};
+				}
+
 				let svtImg;
 				if (svt.limitCount <= 4) {
 					svtImg = data.extraAssets?.faces?.ascension?.[Math.max(1, svt.limitCount)] || '';
@@ -183,6 +198,7 @@
 					ceDetails: ceData,
 					activeNP,
 					activeSkills,
+					npForm,
 					svtImg
 				};
 			} catch (err) {
@@ -319,14 +335,13 @@
 			backSvtList = newBackList;
 		};
 
-		// 일반적인 경우 functions에 funcTargetType이 'ptOne'인 항목이 있지만,
-		// "선택한 대상이 자신이냐 아니냐에 따라 효과가 갈라지는" 분기형 스킬(예: 605300 2스킬)은
-		// 최상위 skill.functions가 비어있고, 실제 효과는 script.condBranchSkillInfo가 가리키는
-		// 분기 스킬(970921/970922 등)에 들어있다. 이런 분기 구조 자체가 이미 대상 선택이 필요하다는
-		// 뜻이므로 함께 확인한다.
+		// 아군을 골라야 하는 스킬인지 판별
+		// 대상에 따라 효과가 갈라지는 스킬은 functions가 비어 있어 condBranchSkillInfo로 확인 (하산사바흐 2스킬)
 		const isPtOneTargetingSkill = (skillObj) => {
 			if (!skillObj) return false;
-			if (skillObj.functions?.some((f) => f.funcTargetType === 'ptOne')) return true;
+			// ptOne: 아군 1명, ptOneOther: 선택한 아군을 제외한 아군 (아군 선택은 똑같이 필요)
+			if (skillObj.functions?.some((f) => ['ptOne', 'ptOneOther'].includes(f.funcTargetType)))
+				return true;
 			if (skillObj.script?.condBranchSkillInfo?.length > 0) return true;
 			return false;
 		};
@@ -413,23 +428,6 @@
 										options.push(`[Ch${optionCount}${alphabet[i]}]`);
 									}
 									optionCmd = options[choiceIdx] || '';
-
-									// 수영복 시키 2스
-									if (svtInfo.svtId === 2301100 && action.skill === 1) {
-										if (choiceIdx === 0) {
-											svtInfo.activeNP = { ...svtInfo.activeNP, effectFlags: ['attackEnemyAll'] };
-										} else {
-											svtInfo.activeNP = { ...svtInfo.activeNP, effectFlags: ['attackEnemyOne'] };
-										}
-									}
-									// UDK 바게스트 3스
-									else if (svtInfo.svtId === 204900 && action.skill === 2) {
-										if (choiceIdx === 0) {
-											svtInfo.activeNP = { ...svtInfo.activeNP, effectFlags: ['attackEnemyAll'] };
-										} else {
-											svtInfo.activeNP = { ...svtInfo.activeNP, effectFlags: ['attackEnemyOne'] };
-										}
-									}
 								}
 							}
 						}
@@ -450,41 +448,60 @@
 							}
 						}
 
-						// 보구 타입을 고르는 스킬 (에미야, BB두바이, 어린슈)
-						const buffTypes = latestSkill?.functions?.flatMap(
-							(f) => f.buffs?.map((b) => b.type) ?? []
+						// 보구가 바뀌는 스킬 (단일인지 광역/보조인지에 따라 적 타겟 지정이 달라짐)
+						const funcs = latestSkill?.functions ?? [];
+						// 효과 이름의 순서 = 게임의 선택값(1, 2, 3) = tdTypeChangeIDs의 순서
+						const tdChangeTypes = ['tdTypeChangeArts', 'tdTypeChangeBuster', 'tdTypeChangeQuick'];
+						const changeFuncs = funcs.filter((f) =>
+							f.buffs?.some((b) => tdChangeTypes.includes(b.type))
 						);
-						if (buffTypes?.includes('tdTypeChange')) {
-							const changeType = tdTypeChangeList.shift(); // 1: Arts, 2: Buster, 3: Quick
+						if (changeFuncs.length > 0) {
+							let changeType; // 바뀔 보구 번호. 0이면 원래 보구
+							if (funcs.some((f) => f.buffs?.some((b) => b.type === 'tdTypeChange'))) {
+								// 보구를 고르는 창이 뜨는 스킬 (에미야, BB두바이, 어린슈)
+								changeType = tdTypeChangeList.shift();
+								if (changeType !== undefined) {
+									// 타깃선택 스킬은 아니지만 옵션 붙이는 용도로 targetCmd 변수 사용
+									// 선택지가 3개인 스킬과 2개인 스킬은 누르는 위치가 다름
+									const typeMap =
+										changeFuncs.length === 3 ? { 1: '2', 2: '3', 3: '1' } : { 1: '7', 2: '8' };
+									targetCmd = typeMap[changeType] || '';
+								}
+							} else if (choiceIdx !== undefined) {
+								// 스킬 선택지에 따라 바뀌는 스킬 (시키수영복, UDK 바게스트)
+								const changeFunc = changeFuncs.find((f) => f.svals[0].ActSelectIndex === choiceIdx);
+								changeType = tdChangeTypes.indexOf(changeFunc?.buffs[0].type) + 1;
+							}
+
 							if (changeType !== undefined) {
-								// 타깃선택 스킬은 아니지만 옵션 붙이는 용도로 targetCmd 변수 사용
-								// 선택지가 3개(Quick 포함)인 스킬과 2개인 스킬은 누르는 위치가 다름
-								const typeMap = buffTypes.includes('tdTypeChangeQuick')
-									? { 1: '2', 2: '3', 3: '1' }
-									: { 1: '7', 2: '8' };
-								targetCmd = typeMap[changeType] || '';
-
-								// 바뀐 보구로 교체 (전체/보조 여부에 따라 적 타겟 지정이 달라짐)
-								const newNpId = svtInfo.activeNP?.script?.tdTypeChangeIDs?.[changeType - 1];
+								const newNpId = changeType
+									? svtInfo.activeNP?.script?.tdTypeChangeIDs?.[changeType - 1]
+									: svtInfo.tdId;
 								const newNP = svtInfo.details.noblePhantasms?.find((np) => np.id === newNpId);
-								if (newNP) svtInfo.activeNP = newNP;
+								if (newNP) {
+									svtInfo.activeNP = newNP;
+									// 효과가 유지되는 턴 (-1이면 영구)
+									svtInfo.npChangeTurn = changeFuncs[0].svals[0].Turn;
+								}
 							}
 						}
 
-						// 프톨레마이오스 3스킬 보구 타입 변신
-						if (svtInfo.svtId === 205000 && action.skill === 2) {
-							if (svtInfo.activeNP?.effectFlags?.includes('attackEnemyOne')) {
-								svtInfo.activeNP = { ...svtInfo.activeNP, effectFlags: ['attackEnemyAll'] };
-							} else {
-								svtInfo.activeNP = { ...svtInfo.activeNP, effectFlags: ['attackEnemyOne'] };
+						// 변신하면서 단일 <-> 광역 보구가 바뀌는 스킬 (프톨레마이오스, 멜루진)
+						if (funcs.some((f) => f.funcType === 'transformServant')) {
+							const isSingle = (np) => np?.effectFlags?.includes('attackEnemyOne');
+							const newNP = svtInfo.details.noblePhantasms?.find(
+								(np) => isSingle(np) !== isSingle(svtInfo.activeNP)
+							);
+							if (newNP) {
+								svtInfo.activeNP = newNP;
+								// 변신 후의 스킬로 교체 (멜루진은 다시 써도 변신하지 않음)
+								const newSkill = svtInfo.details.skills.find(
+									(sk) => sk.num === latestSkill.num && sk.id !== latestSkill.id
+								);
+								if (newSkill) svtInfo.activeSkills[action.skill] = newSkill;
 							}
 						}
-						// 멜루진 3스킬 보구 타입 변신 (단일 -> 광역 고정)
-						else if (svtInfo.svtId === 304800 && action.skill === 2) {
-							if (svtInfo.activeNP?.effectFlags?.includes('attackEnemyOne')) {
-								svtInfo.activeNP = { ...svtInfo.activeNP, effectFlags: ['attackEnemyAll'] };
-							}
-						}
+
 						if (optionCmd && targetCmd) {
 							skillActionCmd += `${skillCmd}(${optionCmd}${targetCmd})`;
 						} else {
@@ -569,6 +586,12 @@
 						) {
 							replaceSvt(atk.svt, true);
 						}
+
+						// 보구 사용 후 변신
+						if (svtInfo?.npForm) {
+							Object.assign(svtInfo, svtInfo.npForm);
+							delete svtInfo.npForm;
+						}
 					}
 				});
 				if (atkCnt > 0 && atkCnt < 3) {
@@ -581,6 +604,10 @@
 				// 턴 종료시(attack 후) 전열 서번트들의 남은 턴을 줄이고, 다 된 서번트는 퇴장
 				frontSvtList.forEach((svt, idx) => {
 					if (svt?.npLeaveTurn > 0) svt.npLeaveTurn -= 1;
+					// 바뀐 보구의 유지 턴이 끝나면 원래 보구로
+					if (svt?.npChangeTurn > 0 && --svt.npChangeTurn === 0) {
+						svt.activeNP = svt.details.noblePhantasms.find((np) => np.id === svt.tdId);
+					}
 					if (!svt?.leave) return;
 					svt.leave.turn -= 1;
 					if (svt.leave.turn <= 0) {
