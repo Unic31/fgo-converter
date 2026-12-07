@@ -1,7 +1,6 @@
 <script>
 	import { browser, dev } from '$app/environment';
 	import pako from 'pako';
-	import { onMount } from 'svelte';
 	import { base } from '$app/paths';
 	import { globalState } from '$lib/globalState.svelte.js';
 	import { i18n } from '$lib/i18n.js';
@@ -49,10 +48,10 @@
 	}
 	let svtData = $state([]);
 	let mcData = $state(null);
-	let isError = $state(false);
+	let errorText = $state('');
 	let isWarningsModal = $state(false);
 	let isManualModal = $state(false);
-	let emptySvtList = ['Jeanne', 'Tomoe', 'Meltryllis', 'Mari', 'Tenochtitlan', 'Ereshkigal'];
+	const emptySvtList = ['Jeanne', 'Tomoe', 'Meltryllis', 'Mari', 'Tenochtitlan', 'Ereshkigal'];
 	let showGuide1 = $state(false);
 	let showGuide2 = $state(false);
 
@@ -144,80 +143,71 @@
 		return null;
 	}
 
+	// 불러오기에 실패하면 에러를 던져서 변환을 중단
+	async function fetchJson(apiUrl) {
+		const res = await fetch(apiUrl);
+		if (!res.ok) throw new Error(`불러오기 실패(${res.status}): ${apiUrl}`);
+		return res.json();
+	}
+
 	async function fetchSvtDetails(svtList) {
 		if (!svtList) return [];
 		const svtPromises = svtList.map(async (svt) => {
 			// 빈 자리(null)는 그대로 null 반환
 			if (!svt || !svt.svtId) return null;
 
-			try {
-				const res = await fetch(`https://api.atlasacademy.io/nice/JP/svt/${svt.svtId}`);
-				const data = await res.json();
+			const [data, ceData] = await Promise.all([
+				fetchJson(`https://api.atlasacademy.io/nice/JP/svt/${svt.svtId}`),
+				// 예장은 있는 경우에만. 화면 표시용이라 실패해도 변환은 계속
+				svt.ceId
+					? fetchJson(`https://api.atlasacademy.io/nice/JP/equip/${svt.ceId}`).catch((err) => {
+							console.warn(err);
+							return null;
+						})
+					: null
+			]);
 
-				let ceData = null;
-				// 예장은 있는 경우에만
-				if (svt.ceId) {
-					const ceRes = await fetch(`https://api.atlasacademy.io/nice/JP/equip/${svt.ceId}`);
-					ceData = await ceRes.json();
-				}
+			// 서번트가 사용하는 보구, 스킬
+			const activeNP = data.noblePhantasms?.find((np) => np.id === svt.tdId) || null;
+			const activeSkills = await Promise.all(
+				(svt.skillIds ?? []).map(async (skillId) => {
+					const skill = data.skills?.find((s) => s.id === skillId);
+					return skill ? { ...skill, leave: await findSkillLeave(skill) } : null;
+				})
+			);
 
-				// 서번트가 사용하는 보구, 스킬
-				const activeNP = data.noblePhantasms?.find((np) => np.id === svt.tdId) || null;
-				const activeSkills = await Promise.all(
-					(svt.skillIds ?? []).map(async (skillId) => {
-						const skill = data.skills?.find((s) => s.id === skillId);
-						return skill ? { ...skill, leave: await findSkillLeave(skill) } : null;
-					})
-				);
-
-				// 보구를 쓰면 변신하는 서번트(아오코, 지킬)는 변신 후의 스킬·보구를 미리 받아둠
-				let npForm = null;
-				const formId = activeNP?.functions.find((f) => f.funcType === 'transformServant')?.svals[0]
-					.Value;
-				if (formId) {
-					const formRes = await fetch(`https://api.atlasacademy.io/nice/JP/svt/${formId}`);
-					const form = await formRes.json();
-					npForm = {
-						activeNP: form.noblePhantasms[0],
-						activeSkills: activeSkills.map(
-							(skill, i) => form.skills.find((sk) => sk.num === i + 1) ?? skill
-						)
-					};
-				}
-
-				let svtImg;
-				if (svt.limitCount <= 4) {
-					svtImg = data.extraAssets?.faces?.ascension?.[Math.max(1, svt.limitCount)] || '';
-				} else {
-					svtImg = data.extraAssets?.faces?.costume?.[svt.limitCount] || '';
-				}
-
-				return {
-					...svt,
-					details: data,
-					ceDetails: ceData,
-					activeNP,
-					activeSkills,
-					npForm,
-					svtImg
+			// 보구를 쓰면 변신하는 서번트(아오코, 지킬)는 변신 후의 스킬·보구를 미리 받아둠
+			let npForm = null;
+			const formId = activeNP?.functions.find((f) => f.funcType === 'transformServant')?.svals[0]
+				.Value;
+			if (formId) {
+				const form = await fetchJson(`https://api.atlasacademy.io/nice/JP/svt/${formId}`);
+				npForm = {
+					activeNP: form.noblePhantasms[0],
+					activeSkills: activeSkills.map(
+						(skill, i) => form.skills.find((sk) => sk.num === i + 1) ?? skill
+					)
 				};
-			} catch (err) {
-				console.error(`서번트(ID: ${svt.svtId}) 로드 실패:`, err);
-				return { ...svt, details: null, ceDetails: null, activeNP: null, activeSkills: null };
 			}
+
+			let svtImg;
+			if (svt.limitCount <= 4) {
+				svtImg = data.extraAssets?.faces?.ascension?.[Math.max(1, svt.limitCount)] || '';
+			} else {
+				svtImg = data.extraAssets?.faces?.costume?.[svt.limitCount] || '';
+			}
+
+			return {
+				...svt,
+				details: data,
+				ceDetails: ceData,
+				activeNP,
+				activeSkills,
+				npForm,
+				svtImg
+			};
 		});
 		return await Promise.all(svtPromises);
-	}
-
-	async function fetchMCDetails(mcId) {
-		if (!mcId) return null;
-		try {
-			const res = await fetch(`https://api.atlasacademy.io/nice/JP/MC/${mcId}`);
-			return await res.json();
-		} catch (err) {
-			console.error(`마스터 예장(ID: ${mcId}) 로드 실패:`, err);
-			return null;
-		}
 	}
 
 	async function fetchWaveCount(quest) {
@@ -243,57 +233,43 @@
 			svtData = [];
 			mcData = null;
 			isLoading = true;
-			isError = false;
+			errorText = '';
 
 			const urlObj = new URL(url.trim());
-			let dataParam = urlObj.searchParams.get('data');
+			const dataParam = urlObj.searchParams.get('data');
 
 			// url에 data 없으면
 			if (!dataParam) {
-				isError = true;
+				errorText = t.error1;
 				return;
 			}
 
-			if (dataParam.startsWith('G') || dataParam.startsWith('D') || dataParam.startsWith('Z')) {
-				dataParam = dataParam.substring(1);
-			}
-			let base64 = dataParam.replace(/-/g, '+').replace(/_/g, '/');
-			while (base64.length % 4 !== 0) {
-				base64 += '=';
-			}
+			// 맨 앞의 압축 방식 표시 글자(G, D, Z)를 떼고, URL용 base64를 원래 문자로 되돌림
+			const base64 = dataParam
+				.replace(/^[GDZ]/, '')
+				.replace(/-/g, '+')
+				.replace(/_/g, '/');
+			const bytes = Uint8Array.from(atob(base64), (char) => char.charCodeAt(0));
+			decodedData = JSON.parse(pako.inflate(bytes, { to: 'string' }));
 
-			const binaryString = atob(base64);
-			const len = binaryString.length;
-			const bytes = new Uint8Array(len);
-			for (let i = 0; i < len; i++) {
-				bytes[i] = binaryString.charCodeAt(i);
-			}
-			const decompressed = pako.inflate(bytes);
-			const jsonString = new TextDecoder().decode(new Uint8Array(decompressed));
-			decodedData = JSON.parse(jsonString);
-
-			if (decodedData.team?.mysticCode?.mysticCodeId) {
-				mcData = await fetchMCDetails(decodedData.team.mysticCode.mysticCodeId);
-			}
-
-			// 서번트 api
-			const team = [
-				...decodedData.team.onFieldSvts, // [0, 1, 2]
-				...decodedData.team.backupSvts // [3, 4, 5]
-			];
-			svtData = await fetchSvtDetails(team);
-			waveCount = await fetchWaveCount(decodedData.quest);
+			const mcId = decodedData.team?.mysticCode?.mysticCodeId;
+			[mcData, svtData, waveCount] = await Promise.all([
+				mcId ? fetchJson(`https://api.atlasacademy.io/nice/JP/MC/${mcId}`) : null,
+				fetchSvtDetails([...decodedData.team.onFieldSvts, ...decodedData.team.backupSvts]),
+				fetchWaveCount(decodedData.quest)
+			]);
 			fgaCommand = fncConvert(decodedData.actions, decodedData.delegate);
-			// if (!dev) {
-			fetch('https://fgo.uenic31.workers.dev/api/count', {
-				method: 'POST'
-			}).catch((err) => {
-				console.warn('카운트 API 호출 실패(무시됨):', err);
-			});
-			// }
+			if (!dev) {
+				fetch('https://fgo.uenic31.workers.dev/api/count', {
+					method: 'POST'
+				}).catch((err) => {
+					console.warn('카운트 API 호출 실패(무시됨):', err);
+				});
+			}
 		} catch (err) {
 			console.error('fncConvertBtn:', err);
-			isError = true;
+			// 링크를 해독했다면 그 뒤의 실패는 데이터 불러오기·변환 문제
+			errorText = decodedData ? t.errorLoad : t.error1;
 			decodedData = null;
 		} finally {
 			isLoading = false;
@@ -640,15 +616,7 @@
 				console.error('복사 실패:', err);
 			});
 	}
-
-	onMount(() => {
-		if (dev) {
-			url =
-				// 'https://link.chaldea.center/laplace/share?data=GH4sIADQdE2oA_91XzWojRxB-lz5XoH_nR7dIu8safIqcUzBLr6YtNZ4_z_QIhBEkh1yWvEIgh0BeIIe8U7zvkOqe0Uhe_8Cy60kIsjXuorqqvu-rKsm3pLDlvLN5RmapEEB0XR-OSQrkpjOtI7NbYr1FMhFzyoHUG90aMmNATGmK3VvdbsiMsHdUUvVOXmVZLGOyB1LVzlZl6wMUdr1xu8VG25LMXNMZIJlt9fvcvN6aEnNc6bxFY13Z0s27qyu8VXZ5DqS1RZdrZ761o1PI-h3avq97L8zljC58olIXWBq5--PHv3_76e7XPz_-_Mvdh98_fviLACl2rbOrRZWZUNJ4OkN0kgLJzdbkZBb50ss31uTZcuuwkB9uSbt13iuiklPvaQvrFlXnK8dje23z_CzzrilVSlFIadQ_YnxcDh7nW-_BKIQftLpsDMr86XwbWM3xkWJY7a7fVB2aqM-5qU8OK3PuS5g3Rl-PvKBxG-oxN52t2UG4nsf8ob_PQxFs29V11biLXe2pK6vSoHojZk5F-ilmeQ9zlCqhGERpwBylcfQAM-BrBBwijoBVX0jy3wEsKE2fV5mLJPFY8ZlKhM4RkHxGaJwrU2a9mUL_OumAPuPICO8rZfSEEn5KCR8oOQtjiWymDxjqZ6wnKAS6T9F4K39wZ0j9OE0YUjfZ0jWmXLuNKY-AFA2_iGlVFYUus36yvEPQ4_iWSEojnDf_VDzcyHXbziuM_Eo77WtcNxhhXpXZa1_20pOKy6Ncm6P2453lTacb07cZBwESFEQQQwJpEABbjwMTwCQwBSwCFgNLgKXAUUG8w1E_4BK4Ah4Bj4EnwFMQFAQDgSEFCAlCgYhAxCASECkgAMlAcpCYUYJUICOQMcgEZIpMALaF4qAEKCxIgYpAxaASUClEOCU4LxyhB6CLR7AcaFk67azfVMG436P9vV5dd_Wwm-6Te4myZSY3a9yOyCOe9GpYwrjFXK9k6FGUEvs9NFt_9i1-srHrXO9Mc6Gbtem9wtY9nNHXF14VflPhwW2w6k3lPzn8vO79OD2fjb1wthfFpJ1DDQgMf4yfESGIn5CAz7YXr4792lgUUedHA7r1oyW8qBNSzyfIRidtKzpZW93PNgWTbFIm2aRMssmYnE6v_9lCfXrV8cOqE0-uuuFbyLjp-PA16-TyN-OiHJyf3pOP3JafkfpzliyfdMmyryrHlzH6RWK-lBz_IkFftcxLn3iB6S7Cv6sh3f4fEaSFoYYPAAA%3D&questId=94137202&phase=1&enemyHash=1_0405_4fdd747';
-				'https://link.chaldea.center/laplace/share?data=GH4sIABq66moA_82XWW_bOBDHvwufpwBPHX6r3RYbIE_r7NPCKFiLtolQRyTKgBH4u--QkhUXiXukjbdIYpoUh__hbw47j6S01by3riCzXAggumlO05wDeehN58nskdiwIplIOcXlZqc7Q2YMiKlMefhLdzsyI-wzlVR9lpuiSGVKjkDqxtu66sIBpd3u_GGx07YiM9_2BkhhO_3FmY97U6HGRrsOF5vaVn7ebzZoVfXOAels2TvtzXs7bYqqf-PaP82wC7W80WUQqnRpTqblofN2vagLE12YZjd4G0mBOLM3Du9Bg6_VJ2tcsdx7VP73kXR7H7YlVHIattrS-kXdB1clOnVvnbspwtacKqUo5DQZhhSH1bjjdh92MArxdxX5mqoYluNq_MEHvpjUWJjd7iNfh0OO8trff6r74GpwZtecTdbmNvg2b42-nwjhIlriU_PQ24adQjhgcc_3B51Aoeubpm793aFBZGTTWvQWIznhkFSKb-NA_7lSDHAUEoHgKJPXE4mCfw6Rqq7MOQ-ONPLvABFZFjIDx1wGMCKn8geBjDhOjwYkg-bEhA--MnoGhZ9D4SOUm1jDNJXZM0ZDQQ6I4kFfQ5qs3DObUfplUHikboulb0219TtTDTGmoOj0h7da12Wpq2IozLAlxiS-ZJIGVnFM5DAqHo2c7rp5jcd_0F4HR7ctHjKvq-Jj8H0Z2GK7qbbmKQUmm-VDr1sTCQMHARIUJJBCBnmEzYBxYAKYBKaAJcBSYBmwHNMZONpwDCNwCVwBT4CnwDPgOQgKgoHAIwUICUKBSECkIDIQOeAFJAPJQaKiBKlAJiBTkBnIHGEAZofioAQodEiBSkCloDJQOSQUEgYJx6vHiy5euMsJy9Jrb0Ovi4vHI65_0ev7vhmb2xPf8LLC2BXGmS32U-SIM70e2za2QT-EM6YqxhPTPmbcMA_ldNbjG6cPpr3T7db4odRCnz7N0So4XpehfvGh36HXuzp81oSyPYaq-rYau4Iau5ra9wny16to7zHiBMY300daFAxFGd_Y7u7DU3W0FlNGu6cF3DZUsxg73pk1e401e5X26m0QXUgyfgU1-tbhv6DGrqp2DZLsaiSvdyd-1ezgb50dl1sRP7UDcbEdjF9Mpm7Ap14yGb-bWtG4-XIvecFa_oT0n9uI2G8Nx68R_aVgvlU4_kdAv9XNVRBeoNxd_Hc3yh3_Aw6paorGDwAA&questId=94137202&phase=1&enemyHash=1_0405_4fdd747';
-			// fncConvertBtn();
-		}
-	});
+	
 </script>
 
 <svelte:head>
@@ -728,9 +696,9 @@
 	{isLoading ? t.loading1 : t.loading2}
 </button>
 
-{#if isError}
+{#if errorText}
 	<div class="rounded-lg bg-red-200 p-3 text-red-600 dark:bg-red-900/30 dark:text-red-400">
-		{t.error1}
+		{errorText}
 	</div>
 {/if}
 <div class="custom-scrollbar flex w-full gap-2 overflow-x-auto pb-2">
@@ -925,7 +893,7 @@
 			<div class="mb-2 flex items-center justify-between">
 				<h3 class="text-sm font-bold text-gray-400">압축 해제된 전체 JSON 데이터</h3>
 				<button
-					onclick={copyToClipboard(decodedData)}
+					onclick={() => copyToClipboard(decodedData)}
 					class="rounded bg-gray-700 px-2 py-1 text-xs text-gray-200 transition-colors hover:bg-gray-600"
 				>
 					복사하기 📑
@@ -940,7 +908,7 @@
 			<div class="mb-2 flex items-center justify-between">
 				<h3 class="text-sm font-bold text-gray-400">압축 해제된 DELEGATE JSON 데이터</h3>
 				<button
-					onclick={copyToClipboard(decodedData.delegate)}
+					onclick={() => copyToClipboard(decodedData.delegate)}
 					class="rounded bg-gray-700 px-2 py-1 text-xs text-gray-200 transition-colors hover:bg-gray-600"
 				>
 					복사하기 📑
@@ -955,7 +923,7 @@
 			<div class="mb-2 flex items-center justify-between">
 				<h3 class="text-sm font-bold text-gray-400">압축 해제된 ACTIONS JSON 데이터</h3>
 				<button
-					onclick={copyToClipboard(decodedData.actions)}
+					onclick={() => copyToClipboard(decodedData.actions)}
 					class="rounded bg-gray-700 px-2 py-1 text-xs text-gray-200 transition-colors hover:bg-gray-600"
 				>
 					복사하기 📑
