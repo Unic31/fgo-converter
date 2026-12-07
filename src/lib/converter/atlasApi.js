@@ -46,7 +46,7 @@ async function findTriggeredResult(skillId, depth = 0) {
 }
 
 // 스킬 사용 후 퇴장(자폭/후퇴)하는지 판정 (퇴장 없으면 null)
-async function findSkillLeave(skill) {
+async function findLeaveEffect(skill) {
 	// HP를 1만 남기는 스킬(종토리)은 이어지는 HP 감소로 그 턴에 사망
 	const isHpDrained = skill.functions.some(
 		(f) => f.funcType === 'lossHpPerSafe' && f.funcTargetType === 'self' && f.svals[0].Value >= 1000
@@ -99,7 +99,7 @@ export async function fetchSvtDetails(svtList) {
 		const activeSkills = await Promise.all(
 			(svt.skillIds ?? []).map(async (skillId) => {
 				const skill = data.skills?.find((s) => s.id === skillId);
-				return skill ? { ...skill, leave: await findSkillLeave(skill) } : null;
+				return skill ? { ...skill, leaveEffect: await findLeaveEffect(skill) } : null;
 			})
 		);
 

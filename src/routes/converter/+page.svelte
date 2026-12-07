@@ -6,7 +6,7 @@
 	import { i18n } from '$lib/i18n.js';
 	import { devUrls } from '$lib/devUrls.js';
 	import { fetchSvtDetails, fetchMcDetails, fetchWaveCount } from '$lib/converter/atlasApi.js';
-	import { fncConvert } from '$lib/converter/convert.js';
+	import { convertToFga } from '$lib/converter/convert.js';
 	let t = $derived(i18n[globalState.language] || i18n['KR']);
 	import Modal from '$lib/components/modal.svelte';
 
@@ -69,7 +69,7 @@
 		}
 	});
 
-	async function fncConvertBtn() {
+	async function convertUrl() {
 		try {
 			waveCount = null;
 			decodedData = null;
@@ -103,7 +103,7 @@
 				fetchWaveCount(decodedData.quest)
 			]);
 			if (decodedData.actions.length <= 0) alert(t.noBattleData);
-			fgaCommand = fncConvert(decodedData.actions, decodedData.delegate, svtData, mcData);
+			fgaCommand = convertToFga(decodedData.actions, decodedData.delegate, svtData, mcData);
 			if (!dev) {
 				fetch('https://fgo.uenic31.workers.dev/api/count', {
 					method: 'POST'
@@ -112,7 +112,7 @@
 				});
 			}
 		} catch (err) {
-			console.error('fncConvertBtn:', err);
+			console.error('convertUrl:', err);
 			// 링크를 해독했다면 그 뒤의 실패는 데이터 불러오기·변환 문제
 			errorText = decodedData ? t.errorLoad : t.error1;
 			decodedData = null;
@@ -210,7 +210,7 @@
 	</button>
 </div>
 <button
-	onclick={fncConvertBtn}
+	onclick={convertUrl}
 	class="w-full cursor-pointer rounded-lg bg-blue-600 py-3 font-bold text-white transition-colors hover:bg-blue-700 active:bg-blue-900 dark:bg-blue-500 dark:hover:bg-blue-600"
 >
 	{isLoading ? t.loading1 : t.loading2}
@@ -392,7 +392,7 @@
 							class="rounded bg-blue-600 px-3 py-1 text-xs font-bold text-white transition-colors hover:bg-blue-700 dark:bg-blue-500 dark:hover:bg-blue-600"
 							onclick={() => {
 								url = item.url;
-								fncConvertBtn();
+								convertUrl();
 							}}
 						>
 							변환
