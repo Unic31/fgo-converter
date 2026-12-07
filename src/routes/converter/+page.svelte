@@ -475,7 +475,6 @@
 				// 공격커맨드생성
 				let atkCnt = 0; // 보구 전 평타 횟수
 				let npCommand = ''; // 보구 커맨드 문자열
-				let isNyoboCnt = 0;
 				let attackActionCmd = '';
 
 				action.attacks.forEach((atk) => {
@@ -494,10 +493,10 @@
 							)
 						) {
 							// 뇨보는 보구 두번 사용시 사망
-							if (svtInfo.id === '605200' && isNyoboCnt < 1) {
-								isNyoboCnt++;
-							} else {
-								atk.svt;
+							if (svtInfo.svtId === 605200) {
+								svtInfo.npUseCnt = (svtInfo.npUseCnt ?? 0) + 1;
+							}
+							if (svtInfo.svtId !== 605200 || svtInfo.npUseCnt >= 2) {
 								replaceSvt(atk.svt, false);
 							}
 						}
@@ -511,8 +510,8 @@
 						) {
 							// 자신을 제외한 가장 왼쪽(0번부터) 서번트 희생
 							for (let i = 0; i < 3; i++) {
-								if (i !== atk.svt && frontSvtList[i] !== null) {
-									replaceSvt(atk.svt, false);
+								if (i !== atk.svt && frontSvtList[i]) {
+									replaceSvt(i, false);
 									break;
 								}
 							}
