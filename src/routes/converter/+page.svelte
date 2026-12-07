@@ -74,7 +74,6 @@
 		}
 	});
 
-
 	// 나중에 다른 스킬을 발동시키는 버프. svals의 Value가 발동할 스킬 ID
 	const TRIGGER_BUFF_TYPES = [
 		'delayFunction', // 정해진 턴이 지나면 발동 (하베트롯, 앙리마유, 아스칼리포스, 클로에수영복)
@@ -451,42 +450,29 @@
 							}
 						}
 
-						// 어린슈 2스킬은 선택 타입에 따라 타깃지정하는방식
-						if (svtInfo.svtId === 1100900 && action.skill === 1) {
-							const changeType = tdTypeChangeList.shift();
+						// 보구 타입을 고르는 스킬 (에미야, BB두바이, 어린슈)
+						const buffTypes = latestSkill?.functions?.flatMap(
+							(f) => f.buffs?.map((b) => b.type) ?? []
+						);
+						if (buffTypes?.includes('tdTypeChange')) {
+							const changeType = tdTypeChangeList.shift(); // 1: Arts, 2: Buster, 3: Quick
 							if (changeType !== undefined) {
-								// 1: Arts -> 2, 2: Buster -> 3, 3: Quick -> 1
-								const typeMap = { 1: '2', 2: '3', 3: '1' };
-								targetCmd = typeMap[changeType] || '';
-							}
-						}
-						// 에미야 3스킬 보구 색상 변경
-						else if (svtInfo.svtId === 200100 && action.skill === 2) {
-							const changeType = tdTypeChangeList.shift();
-							if (changeType !== undefined) {
-								// 1: Arts -> 7, 2: Buster -> 8
 								// 타깃선택 스킬은 아니지만 옵션 붙이는 용도로 targetCmd 변수 사용
-								const typeMap = { 1: '7', 2: '8' };
+								// 선택지가 3개(Quick 포함)인 스킬과 2개인 스킬은 누르는 위치가 다름
+								const typeMap = buffTypes.includes('tdTypeChangeQuick')
+									? { 1: '2', 2: '3', 3: '1' }
+									: { 1: '7', 2: '8' };
 								targetCmd = typeMap[changeType] || '';
+
+								// 바뀐 보구로 교체 (전체/보조 여부에 따라 적 타겟 지정이 달라짐)
+								const newNpId = svtInfo.activeNP?.script?.tdTypeChangeIDs?.[changeType - 1];
+								const newNP = svtInfo.details.noblePhantasms?.find((np) => np.id === newNpId);
+								if (newNP) svtInfo.activeNP = newNP;
 							}
 						}
-						// BB두바이 3스킬 보구 타입 변경
-						else if (svtInfo.svtId === 2300600 && action.skill === 2) {
-							const changeType = tdTypeChangeList.shift();
-							if (changeType !== undefined) {
-								// 1: CCC(광역보구) -> 7, 2: GGG(버프보구) -> 8
-								// 타깃선택 스킬은 아니지만 옵션 붙이는 용도로 targetCmd 변수 사용
-								const typeMap = { 1: '7', 2: '8' };
-								targetCmd = typeMap[changeType] || '';
-								if (targetCmd == 7) {
-									svtInfo.activeNP = { ...svtInfo.activeNP, effectFlags: ['attackEnemyAll'] };
-								} else {
-									svtInfo.activeNP = { ...svtInfo.activeNP, effectFlags: ['support'] };
-								}
-							}
-						}
+
 						// 프톨레마이오스 3스킬 보구 타입 변신
-						else if (svtInfo.svtId === 205000 && action.skill === 2) {
+						if (svtInfo.svtId === 205000 && action.skill === 2) {
 							if (svtInfo.activeNP?.effectFlags?.includes('attackEnemyOne')) {
 								svtInfo.activeNP = { ...svtInfo.activeNP, effectFlags: ['attackEnemyAll'] };
 							} else {
