@@ -66,3 +66,6 @@ svtList.js 업데이트 완료: 08_ruler 배열에 438 추가
 NEW SVT - id:705100, no: 440, name: 릴리스, class: berserker
 svtList.js 업데이트 완료: 07_berserker 배열에 440 추가총 2건 업데이트 완료.
 2026.11.16-14:15 - [4성 목록] svtList4.js 갱신 (KR 177, JP 195, NA 175)
+2026.12.07-22:45 - [KR]
+NEW SVT - ★4 id:305800, no: 439, name: 아소카왕, class: lancer → svtList4.js 03_lancer
+총 목록 1건, 이미지 0건 업데이트 완료.
