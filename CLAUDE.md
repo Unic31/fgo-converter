@@ -70,7 +70,8 @@ SvelteKit(Svelte 5) + Tailwind 정적 사이트(GitHub Pages). 클라이언트 �
 ### 등급 옵션과 목록 출력
 - '등급' 옵션(`rarityMode`: `'5'`/`'4'`/`'5+4grandGrail'`/`'all'`, 기본 5). 서버 목록(KR/JP/NA)일 때만 적용, 1억DL과 확정가챠는 ★5로 고정(선택 비활성)
 - `'5+4grandGrail'`(화면 문구 '★5+★4(관위, 성배)'): 5성 전부와, 4성 중 보유 중이면서 관위이거나 성배 Lv100 이상(`grailTier(state, 4) >= 100`)인 서번트만
-- 화면 줄은 클래스마다 한 줄: `listRows`(`{ key, group, ids5, ids4 }`)에 출력 필터를 적용한 `filteredRows`(`{ key, group, ids, gapIndex }`)로 그린다. 클래스 아이콘 → 5성 → 빈 칸 하나 → 4성 순서이고, 빈 칸은 5성과 4성이 둘 다 있을 때만 첫 4성 앞(`gapIndex`, 없으면 -1)
+- 화면 줄은 클래스마다 한 줄: `listRows`(`{ key, group, ids5, ids4 }`)에 출력 필터를 적용한 `filteredRows`(`{ key, group, ids, gapIndex, npSum, npMax }`)로 그린다. 클래스 아이콘 → 5성 → 빈 칸 하나 → 4성 순서이고, 빈 칸은 5성과 4성이 둘 다 있을 때만 첫 4성 앞(`gapIndex`, 없으면 -1)
+- 클래스 아이콘 오른쪽 아래에 `npSum/npMax`: 그 클래스의 보유 보구레벨 합 / (서번트 수 × 5). 등급 옵션은 따르고 출력(보유/미보유) 필터는 무시. 보구 6 이상도 그대로 더함
 - 통계는 `listRows`, 이미지 저장 폭은 `filteredRows` 기준(빈 칸도 한 칸으로 셈)
 - 1억DL 테두리, 데스티니 옵션은 등급과 상관없이 항상 보인다
 

@@ -101,7 +101,8 @@
 	let currentId = $state('accountA');
 	let svtStates = new SvelteMap();
 	let filterMode = $state('all');
-	// 출력 옵션(보유/미보유)을 적용한 줄 목록 [{ key, group, ids, gapIndex }]. 빈 줄은 그릴 때 건너뛴다.
+	// 출력 옵션(보유/미보유)을 적용한 줄 목록 [{ key, group, ids, gapIndex, npSum, npMax }]. 빈 줄은 그릴 때 건너뛴다.
+	// npSum/npMax(클래스 아이콘의 숫자)는 출력 옵션 적용 전 기준: 보유 보구레벨 합 / (서번트 수 × 5)
 	// ids 는 5성 → 4성 순서이고, 둘 다 있으면 첫 4성 앞(gapIndex)에 빈 칸 하나를 둔다(없으면 -1)
 	let filteredRows = $derived.by(() => {
 		const isShownByFilter = (id) => {
@@ -112,11 +113,14 @@
 		return listRows.map((row) => {
 			const ids5 = row.ids5.filter(isShownByFilter);
 			const ids4 = row.ids4.filter(isShownByFilter);
+			const classIds = [...row.ids5, ...row.ids4];
 			return {
 				key: row.key,
 				group: row.group,
 				ids: [...ids5, ...ids4],
-				gapIndex: ids5.length > 0 && ids4.length > 0 ? ids5.length : -1
+				gapIndex: ids5.length > 0 && ids4.length > 0 ? ids5.length : -1,
+				npSum: classIds.reduce((sum, id) => sum + (svtStates.get(id)?.npLv ?? 0), 0),
+				npMax: classIds.length * 5
 			};
 		});
 	});
@@ -797,11 +801,29 @@
 		{#each filteredRows as row (row.key)}
 			{#if row.ids.length > 0}
 				<div class="flex flex-wrap gap-2">
-					<img
-						src="{base}/images/class/{getClassImageName(currentServer, row.group)}.png"
-						alt={row.group}
-						class="{iconClass} object-contain transition-all duration-300"
-					/>
+					<div class="relative {iconClass} shrink-0 transition-all duration-300">
+						<img
+							src="{base}/images/class/{getClassImageName(currentServer, row.group)}.png"
+							alt={row.group}
+							class="h-full w-full object-contain"
+						/>
+						<svg viewBox="0 0 56 56" class="pointer-events-none absolute inset-0 h-full w-full">
+							<text
+								x="54.5"
+								y="53"
+								text-anchor="end"
+								fill="white"
+								stroke="black"
+								stroke-width="3"
+								paint-order="stroke fill"
+								font-family="sans-serif"
+								font-weight="900"
+								font-size="13"
+							>
+								{row.npSum}/{row.npMax}
+							</text>
+						</svg>
+					</div>
 					{#each row.ids as id, index (id)}
 						{@const classFolder = svtClassMap[id]}
 						{#if index === row.gapIndex}
