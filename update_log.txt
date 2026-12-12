@@ -69,3 +69,7 @@ svtList.js 업데이트 완료: 07_berserker 배열에 440 추가총 2건 업데
 2026.12.07-22:45 - [KR]
 NEW SVT - ★4 id:305800, no: 439, name: 아소카왕, class: lancer → svtList4.js 03_lancer
 총 목록 1건, 이미지 0건 업데이트 완료.
+2026.12.12-02:22 - [NA]
+NEW SVT - ★5 id:705000, no: 429, name: Louhi, class: berserker → svtList5.js 07_berserker
+NEW SVT - ★4 id:2800800, no: 430, name: Abigail Williams (Santa), class: pretender → svtList4.js 13_pretender
+총 목록 2건, 이미지 0건 업데이트 완료.
