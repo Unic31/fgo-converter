@@ -79,3 +79,6 @@ NEW SVT - ★5 id:306500, no: 488, name: ジャンヌ・ダルク・オルタ・
 NEW SVT - ★4 id:506100, no: 489, name: 天草四郎〔サンタ〕, class: caster → svtList4.js 05_caster
 서번트 이미지 저장: static/images/svt4/05_caster/489.png (天草四郎〔サンタ〕)
 총 목록 2건, 이미지 2건 업데이트 완료.
+2026.12.25-16:28 - [NA]
+NEW SVT - ★5 id:2800900, no: 431, name: Phantasmoon, class: pretender → svtList5.js 13_pretender
+총 목록 1건, 이미지 0건 업데이트 완료.
