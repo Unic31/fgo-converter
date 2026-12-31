@@ -85,3 +85,7 @@ NEW SVT - ★5 id:2800900, no: 431, name: Phantasmoon, class: pretender → svtL
 2026.12.29-13:24 - [KR]
 NEW SVT - ★5 id:2801100, no: 441, name: 티폰・에페메로스, class: pretender → svtList5.js 13_pretender
 총 목록 1건, 이미지 0건 업데이트 완료.
+2026.12.31-17:06 - [JP]
+NEW SVT - ★5 id:506200, no: 490, name: 蒼崎橙子, class: caster → svtList5.js 05_caster
+서번트 이미지 저장: static/images/svt5/05_caster/490.png (蒼崎橙子)
+총 목록 1건, 이미지 1건 업데이트 완료.
